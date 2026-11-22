@@ -1,5 +1,5 @@
 #!/bin/sh
-# Downloads the standalone yt-dlp macOS binary (no Python or ffmpeg needed) into worker/bin/.
+# Downloads the yt-dlp macOS binary into worker/bin/, then sets up worker/.venv (faster-whisper for English reels).
 set -eu
 cd "$(dirname "$0")"
 mkdir -p bin
@@ -9,3 +9,8 @@ curl -fsL --proto '=https' "$base/SHA2-256SUMS" | grep ' yt-dlp_macos$' | (cd bi
 mv bin/yt-dlp_macos bin/yt-dlp
 chmod +x bin/yt-dlp
 echo "yt-dlp $(bin/yt-dlp --version) installed in $(pwd)/bin"
+
+[ -x .venv/bin/python ] || python3.12 -m venv .venv  # 3.10-3.13
+.venv/bin/python -m pip install -q -r requirements.txt
+# Both Whisper models download on first use into worker/models/: small.en (transcripts) and small (language check).
+echo "Python environment ready in $(pwd)/.venv"

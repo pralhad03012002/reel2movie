@@ -6,14 +6,13 @@ import { accessSync, constants } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { processReel, YT_DLP } from "./pipeline.js";
 
-for (const k of ["TMDB_API_KEY", "ELEVENLABS_API_KEY", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"])
+for (const k of ["TMDB_API_KEY", "ELEVENLABS_API_KEY", "GEMINI_API_KEY", "GEMINI_MODEL", "GOOGLE_APPLICATION_CREDENTIALS"])
   if (!process.env[k]) throw new Error(`${k} is not set (see .env.example)`);
 try {
   accessSync(YT_DLP, constants.X_OK);
 } catch {
   throw new Error(`${YT_DLP} is missing or not executable: run ./setup.sh`);
 }
-
 initializeApp(); // reads GOOGLE_APPLICATION_CREDENTIALS
 const db = getFirestore();
 const posts = db.collectionGroup("processingPosts");
@@ -38,14 +37,11 @@ async function handle(ref) {
   console.log(`${ref.path}: processing`);
 
   try {
-    const localStt = (await ref.parent.parent.get()).get("localStt") === true; // the user's Settings switch
-    console.log(`${ref.path}: transcribing with ${localStt ? "local Whisper" : "ElevenLabs"}`);
     const { creatorHandle, movies } = await processReel(post.url, {
       fetch,
       env: process.env,
-      localStt,
-      // "transcribing-local" lets the app show which path ran
-      onStage: (stage) => ref.update({ stage: localStt && stage === "transcribing" ? "transcribing-local" : stage, updatedAt: now() }),
+      // stage "transcribing-local" lets the app show which path ran
+      onStage: (stage) => ref.update({ stage, updatedAt: now() }),
     });
     if (!movies.length) throw new Error("No movie or series found in this reel");
 
