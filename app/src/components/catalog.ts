@@ -1,17 +1,18 @@
-import { type GenreSummary, type Movie, type SortKey } from './types';
+import { latestAt, recCount } from '../social-lib.js';
+export { latestAt } from '../social-lib.js';
+import { ALL_GENRES, type GenreSummary, type Movie, type SortKey } from './types';
 
 /** "Today", fixed when the page loads so every screen agrees. */
 export const REF_DATE = new Date();
 const DAY = 86_400_000;
 
-export interface Filters { minRating: 0 | 7 | 8; within: 0 | 7 | 30; mine: boolean }
-export const NO_FILTERS: Filters = { minRating: 0, within: 0, mine: false };
-export const activeFilterCount = (f: Filters) => (f.minRating ? 1 : 0) + (f.within ? 1 : 0) + (f.mine ? 1 : 0);
+export interface Filters { minRating: 0 | 7 | 8; within: 0 | 7 | 30; onMyServices: boolean }
+export const NO_FILTERS: Filters = { minRating: 0, within: 0, onMyServices: false };
+export const activeFilterCount = (f: Filters) => (f.minRating ? 1 : 0) + (f.within ? 1 : 0) + (f.onMyServices ? 1 : 0);
 
-export const latestAt = (m: Movie) => m.recommendations.reduce((a, r) => Math.max(a, Date.parse(r.at) || 0), 0);
 
 export function sortMovies(list: Movie[], key: SortKey): Movie[] {
-  const pop = (a: Movie, b: Movie) => b.recommendations.length - a.recommendations.length;
+  const pop = (a: Movie, b: Movie) => recCount(b) - recCount(a);
   const rate = (a: Movie, b: Movie) => b.rating - a.rating;
   const at = key === 'recent' ? new Map(list.map((m) => [m, latestAt(m)])) : null;
   const cmp: Record<SortKey, (a: Movie, b: Movie) => number> = {
@@ -26,7 +27,7 @@ export function sortMovies(list: Movie[], key: SortKey): Movie[] {
 export function filterMovies(list: Movie[], f: Filters, myServices: readonly string[] = []): Movie[] {
   if (!activeFilterCount(f)) return list;
   const since = REF_DATE.getTime() - f.within * DAY;
-  return list.filter((m) => m.rating >= f.minRating && (!f.within || latestAt(m) >= since) && (!f.mine || m.providers.some((p) => myServices.includes(p.name))));
+  return list.filter((m) => m.rating >= f.minRating && (!f.within || latestAt(m) >= since) && (!f.onMyServices || m.providers.some((p) => myServices.includes(p.name))));
 }
 
 /** Genre tiles: busiest first, three posters each. */
@@ -38,6 +39,8 @@ export function buildGenres(movies: Movie[]): GenreSummary[] {
 
 /** Recommended in the last `days` days before REF_DATE. */
 export const isFresh = (m: Movie, days = 14) => latestAt(m) >= REF_DATE.getTime() - days * DAY;
+
+export const inGenre = (m: Movie, g: string) => g === ALL_GENRES || m.genres.includes(g);
 
 /** lowercase, accent-insensitive */
 export const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();

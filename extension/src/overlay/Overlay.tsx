@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { RefreshCw, WifiOff, X } from 'lucide-react';
+import { WifiOff, X } from 'lucide-react';
 import { BrowseScreen } from '@app/components/BrowseScreen';
 import { MovieOverlay, type SiteHint } from '@app/components/MovieOverlay';
-import { buildGenres } from '@app/components/catalog';
-import { ALL_GENRES, type Movie } from '@app/components/types';
+import { SourceFilter, sourceCounts } from '@app/components/SourceFilter';
+import { buildGenres, inGenre } from '@app/components/catalog';
+import { ALL_GENRES, type Movie, type Source } from '@app/components/types';
+import { bySource } from '@app/social-lib.js';
 import { providerOnSite, SITES } from '../sites.ts';
 import { send, WEB_APP } from '../shared/bg.ts';
 
-interface Settings { region: string; services: string[]; localStt: boolean }
+interface Settings { region: string; services: string[] }
 type State =
   | { s: 'loading' }
   | { s: 'ok'; movies: Movie[]; settings: Settings; at: number }
@@ -87,6 +89,7 @@ export const Overlay: FC = () => {
   const [st, setSt] = useState<State>({ s: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
   const [onSite, setOnSite] = useState(!!site);
+  const [source, setSource] = useState<Source>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const [toast, setToast] = useState('');
   const [notice, setNotice] = useState('');
@@ -107,7 +110,7 @@ export const Overlay: FC = () => {
     if (r.notConnected) return notConnected();
     if (r.ok) {
       setSt({ s: 'ok', movies: r.movies, settings: r.settings, at: r.cachedAt });
-      setNotice(r.stale && force ? 'Offline: showing your saved list' : '');
+      setNotice(r.stale && force ? 'Offline: showing your saved list' : r.sharedFailed ? "Couldn't load shared picks" : '');
       if (r.stale && !force && !revalidated.current) { revalidated.current = true; void load(true, true); }
     } else if (stRef.current.s === 'ok') { if (force) setNotice(navigator.onLine ? "Couldn't refresh" : 'Offline: showing your saved list'); } // keep the list we have
     else setSt({ s: 'err', msg: r.error ?? 'Something went wrong' });
@@ -144,7 +147,8 @@ export const Overlay: FC = () => {
 
   const movies = st.s === 'ok' ? st.movies : [];
   const settings = st.s === 'ok' ? st.settings : undefined;
-  const shown = useMemo(() => (onSite && site ? movies.filter(onSiteMovie) : movies), [movies, onSite]);
+  const sited = useMemo(() => (onSite && site ? movies.filter(onSiteMovie) : movies), [movies, onSite]);
+  const shown = useMemo(() => bySource(sited, source), [sited, source]);
   const genres = useMemo(() => buildGenres(shown), [shown]);
   const open = movies.find((m) => m.id === openId) ?? null;
 
@@ -184,20 +188,21 @@ export const Overlay: FC = () => {
   }
 
   const nOn = movies.filter(onSiteMovie).length;
-  const strip = site && (
+  const siteStrip = site && (
     <div className="ext-strip">
       <span className="ext-div" aria-hidden />
       <button type="button" className="ext-chip" aria-pressed={onSite} onClick={() => setOnSite(true)}>On {site.label}<small>{nOn}</small></button>
       <button type="button" className="ext-chip" aria-pressed={!onSite} onClick={() => setOnSite(false)}>All my picks<small>{movies.length}</small></button>
-      <button type="button" className={`ext-icon${refreshing ? ' ext-spin' : ''}`} aria-label="Refresh" title="Refresh" disabled={refreshing} onClick={() => load(true)}><RefreshCw size={16} aria-hidden /></button>
     </div>
   );
+  // Mine/Shared/All with the web app's counts: scoped to the current genre (all while searching) and to the site chip, ignoring the source itself.
+  const strip = (g: string) => <>{siteStrip}<SourceFilter value={source} onChange={setSource} counts={sourceCounts(sited.filter((m) => inGenre(m, g)))} /></>;
 
   return frame(
     <>
-      {onSite && site && !shown.length ? (
+      {onSite && site && !sited.length ? (
         <>
-          <div className="ext-solo">{strip}</div>
+          <div className="ext-solo">{siteStrip}</div>
           <Msg title={`Nothing on ${site.label} yet`}>
             <p>None of your picks are streaming here right now.</p>
             <button type="button" className="ext-btn" onClick={() => setOnSite(false)}>Show all my picks</button>
@@ -207,7 +212,7 @@ export const Overlay: FC = () => {
         <BrowseScreen
           key={onSite ? 'site' : 'all'}
           movies={shown} genres={genres} initialGenre={ALL_GENRES} myServices={settings?.services ?? []}
-          backIcon="close" onBack={close} strip={strip}
+          backIcon="close" onBack={close} strip={strip} source={source} onSource={setSource}
           account={<Account email={email} at={st.at} refreshing={refreshing} onRefresh={() => load(true)} onDisconnect={disconnect} />}
           onOpen={(m) => setOpenId(m.id)} onToggleWatched={toggle}
         />

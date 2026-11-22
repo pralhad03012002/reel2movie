@@ -43,11 +43,10 @@ interface Props {
   onDismiss: (id: string) => void;
   onRegion: (r: string) => void;
   onService: (name: string, on: boolean) => void;
-  onLocalStt: (on: boolean) => void;
   onSignOut: () => void;
 }
 
-export const AccountMenu: FC<Props> = ({ name, email, settings, services, posts, onAdd, onDismiss, onRegion, onService, onLocalStt, onSignOut }) => {
+export const AccountMenu: FC<Props> = ({ name, email, settings, services, posts, onAdd, onDismiss, onRegion, onService, onSignOut }) => {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -132,11 +131,6 @@ export const AccountMenu: FC<Props> = ({ name, email, settings, services, posts,
                 <p className="text-[12.5px] text-[var(--rp-faint)]">Services appear here once your movies have streaming info for this region.</p>
               )}
             </fieldset>
-
-            <label className="mt-5 flex cursor-pointer items-start gap-3 text-[13px] leading-snug text-[var(--rp-muted)]">
-              <input type="checkbox" checked={settings.localStt} onChange={(e) => onLocalStt(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#f5f2ea]" />
-              Transcribe reels on my computer (local Whisper) instead of ElevenLabs
-            </label>
 
             <div className="mt-5 flex items-center justify-between gap-3 border-t border-[var(--rp-line)] pt-4">
               <button type="button" onClick={onSignOut} className="inline-flex h-10 items-center rounded-full border border-[var(--rp-line-strong)] px-4 text-[13.5px] font-medium transition-[transform,background-color] duration-150 hover:bg-white/[0.06] active:scale-[0.97]">Sign out</button>

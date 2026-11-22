@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
-    "test": "node --test src/lib.test.js"
+    "test": "node --test src/*.test.js"
   },
   "dependencies": {
     "firebase": "^13.3.0",

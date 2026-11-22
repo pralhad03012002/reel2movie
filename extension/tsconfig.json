@@ -5,5 +5,5 @@
     "allowImportingTsExtensions": true, "types": ["chrome", "node", "vite/client"],
     "paths": { "@app/*": ["../app/src/*"] }
   },
-  "include": ["src", "test", "scripts", "vite.config.ts", "../app/src/movie.ts"]
+  "include": ["src", "test", "scripts", "vite.config.ts", "../app/src/movie.ts", "../app/src/social-lib.js"]
 }

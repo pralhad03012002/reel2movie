@@ -1,23 +1,20 @@
 // Everything the UI needs from Firebase: sign-in, the queue, settings and the saved movies (as UI `Movie`s).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithCustomToken, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { GoogleAuthProvider, onAuthStateChanged, signInWithCustomToken, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
-  arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getFirestore, onSnapshot, serverTimestamp, setDoc, updateDoc,
+  arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc,
   type DocumentReference, type Timestamp,
 } from 'firebase/firestore';
-import { firebaseConfig } from './firebase-config.js';
+import { auth, db } from './firebase';
 import { extractUrl, isReelUrl } from './lib.js';
-import { toMovie, type Raw } from './movie';
+import { present, sharedMovie, toMovie, type Raw } from './movie';
+import { mergeMovies, SHARED, wellFormed } from './social-lib.js';
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
 if (import.meta.env.DEV) (window as unknown as { __rp: unknown }).__rp = { auth, signInWithCustomToken }; // lets a dev script sign in; absent from the build
 
 export const UNSUPPORTED = 'Only Instagram reel/post, YouTube Shorts and TikTok video links are supported';
 
-export interface Settings { region: string; services: string[]; localStt: boolean }
+export interface Settings { region: string; services: string[] }
 export interface Post { id: string; url: string; status: 'queued' | 'processing' | 'done' | 'failed'; stage?: string; error?: string; createdAt?: Timestamp }
 
 // --- Incoming share (manifest share_target, GET). Android puts the link in `text`. Runs once, at load. ---
@@ -39,10 +36,13 @@ const seconds = (t?: Timestamp) => t?.seconds ?? Infinity; // null while a serve
 
 export function useReelPicks() {
   const [user, setUser] = useState<User | null | undefined>(undefined); // undefined = auth not resolved yet
-  const [settings, setSettings] = useState<Settings>({ region: 'IN', services: [], localStt: false });
+  const [settings, setSettings] = useState<Settings>({ region: 'IN', services: [] });
   const [posts, setPosts] = useState<Post[]>([]);
   const [raws, setRaws] = useState<{ id: string; data: Raw }[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [sharedRaws, setSharedRaws] = useState<{ id: string; data: Raw }[]>([]); // picks friends sent: users/{me}/shared
+  const [ownLoaded, setOwnLoaded] = useState(false);
+  const [sharedLoaded, setSharedLoaded] = useState(false);
+  const loaded = ownLoaded && sharedLoaded; // both lists in, so received picks do not pop in after an empty state
   const [message, setMessage] = useState(shareNote);
   const userDoc = useRef<DocumentReference | null>(null);
   const fail = (e: unknown) => setMessage(e instanceof Error ? e.message : String(e));
@@ -62,10 +62,12 @@ export function useReelPicks() {
       stops.forEach((s) => s());
       stops = [];
       setUser(u);
-      setSettings({ region: 'IN', services: [], localStt: false });
+      setSettings({ region: 'IN', services: [] });
       setPosts([]);
       setRaws([]);
-      setLoaded(false);
+      setSharedRaws([]);
+      setOwnLoaded(false);
+      setSharedLoaded(false);
       if (!u) { userDoc.current = null; return; }
       const ud = (userDoc.current = doc(db, 'users', u.uid));
       let pending: { id: string; url: string } | null = null;
@@ -76,29 +78,42 @@ export function useReelPicks() {
         queue(pending.url, 'share_target', doc(ud, 'processingPosts', pending.id)).then(() => sessionStorage.removeItem('pendingShare'));
       }
       stops = [
-        onSnapshot(ud, (s) => setSettings({ region: 'IN', services: [], localStt: false, ...s.data() }), fail),
+        onSnapshot(ud, (s) => setSettings({ region: 'IN', services: [], ...s.data() }), fail),
         // ponytail: listens to finished posts too; filter or delete them if the collection grows large.
         onSnapshot(collection(ud, 'processingPosts'), (s) =>
           setPosts(s.docs.map((d) => ({ ...(d.data() as Omit<Post, 'id'>), id: d.id })).sort((a, b) => seconds(a.createdAt) - seconds(b.createdAt))), fail),
         onSnapshot(collection(ud, 'movies'), (s) => {
           // newest first, so a movie recommended again by a new reel moves up
           setRaws(s.docs.map((d) => ({ id: d.id, data: d.data() })).sort((a, b) => seconds(b.data.updatedAt) - seconds(a.data.updatedAt)));
-          setLoaded(true);
+          setOwnLoaded(true);
         }, fail),
+        // Newest first; a null createdAt (pending write) sorts first. Malformed docs (a friend can write anything the rules allow) are dropped.
+        onSnapshot(collection(ud, 'shared'), (s) => {
+          setSharedRaws(s.docs.map((d) => ({ id: d.id, data: d.data() })).filter((r) => wellFormed(r.data)).sort((a, b) => seconds(b.data.createdAt) - seconds(a.data.createdAt)));
+          setSharedLoaded(true);
+        }, (e) => { setSharedLoaded(true); fail(e); }), // a failing shared read must not hold the own list back
       ];
     });
     return () => { off(); stops.forEach((s) => s()); };
   }, [queue]);
 
-  const movies = useMemo(() => raws.map((r) => toMovie(r.data, r.id, settings.region)), [raws, settings.region]);
+  const movies = useMemo(() => mergeMovies(
+    raws.map((r) => toMovie(r.data, r.id, settings.region)),
+    sharedRaws.map((r) => sharedMovie(r.data, `${SHARED}${r.id}`, settings.region)).filter(present),
+  ), [raws, sharedRaws, settings.region]);
+  // The raw movie doc behind a tile (a shared tile: the sender's movie map), for forwarding.
+  const rawOf = useCallback((id: string): Raw | undefined =>
+    id.startsWith(SHARED) ? sharedRaws.find((r) => `${SHARED}${r.id}` === id)?.data.movie : raws.find((r) => r.id === id)?.data, [raws, sharedRaws]);
   const allServices = useMemo(
     () => [...new Set([...movies.flatMap((m) => m.providers.map((p) => p.name)), ...settings.services])].sort(),
     [movies, settings.services],
   );
+  // Own tiles live in movies/{id}, received ones in shared/{docId}.
+  const movieRef = (id: string) => id.startsWith(SHARED) ? doc(userDoc.current!, 'shared', id.slice(SHARED.length)) : doc(userDoc.current!, 'movies', id);
   const merge = (data: object) => setDoc(userDoc.current!, data, { merge: true }).catch(fail);
 
   return {
-    user, movies, loaded, settings, allServices, message, setMessage,
+    user, movies, rawOf, loaded, settings, allServices, message, setMessage,
     posts: posts.filter((p) => p.status !== 'done'), // done = its movies are in the list
     signIn: () => {
       setMessage('');
@@ -118,11 +133,10 @@ export function useReelPicks() {
     dismissPost: (id: string) => deleteDoc(doc(userDoc.current!, 'processingPosts', id)).catch(fail),
     toggleWatched: (id: string) => {
       const m = movies.find((x) => x.id === id);
-      if (m) updateDoc(doc(userDoc.current!, 'movies', id), { watched: !m.watched }).catch(fail);
+      if (m) updateDoc(movieRef(id), { watched: !m.watched }).catch(fail);
     },
-    removeMovie: (id: string) => deleteDoc(doc(userDoc.current!, 'movies', id)).catch(fail),
+    removeMovie: (id: string) => deleteDoc(movieRef(id)).catch(fail),
     setRegion: (region: string) => merge({ region }),
     setService: (name: string, on: boolean) => merge({ services: on ? arrayUnion(name) : arrayRemove(name) }),
-    setLocalStt: (localStt: boolean) => merge({ localStt }),
   };
 }

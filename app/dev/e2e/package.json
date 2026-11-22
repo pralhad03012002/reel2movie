@@ -1,0 +1,7 @@
+{
+  "name": "reelpicks-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser harness for the friends/sharing UI against the Firebase emulators. See the root README.",
+  "devDependencies": { "puppeteer-core": "^25.18.1" }
+}

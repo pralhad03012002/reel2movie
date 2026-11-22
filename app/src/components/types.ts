@@ -28,8 +28,10 @@ export interface Movie {
   providers: Provider[]; // India
   recommendations: Recommendation[]; // length = how many influencers recommended it
   watched: boolean;
+  shared?: { fromUid: string; fromUsername: string; at: string }; // set on a pick a friend sent; at = ISO date it was shared
 }
 
+export type Source = 'all' | 'mine' | 'shared';
 export type SortKey = 'popular' | 'rating' | 'recent' | 'newest';
 export const SORT_LABELS: Record<SortKey, string> = {
   popular: 'Most recommended',

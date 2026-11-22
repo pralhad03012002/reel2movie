@@ -2,17 +2,26 @@
 // Pure of chrome.* so node tests can drive it; background.ts wires the real storage and Firestore in.
 import { NotConnected, type createAuth } from './auth.ts';
 import type { RawMovie, Settings } from './firestore.ts';
+import { present, sharedMovie, toMovie } from '../../app/src/movie.ts';
+import { mergeMovies, SHARED } from '../../app/src/social-lib.js';
 
-export interface Cache { uid: string; raws: RawMovie[]; settings: Settings; at: number }
+// shared: picks friends sent, ids already `shared_`-prefixed (absent in a cache written before sharing existed); sharedFailed: their read failed, so shared is empty
+export interface Cache { uid: string; raws: RawMovie[]; shared?: RawMovie[]; sharedFailed?: boolean; settings: Settings; at: number }
+/** The movie list the overlay shows: own picks plus shared ones, minus a shared pick the user already owns. */
+export const moviesOf = (c: Cache) => mergeMovies(
+  c.raws.map((r) => toMovie(r.data, r.id, c.settings.region)),
+  (c.shared ?? []).map((r) => sharedMovie(r.data, r.id, c.settings.region)).filter(present),
+);
 export interface CacheStore { get(): Promise<Cache | undefined>; set(c: Cache): Promise<void> }
 /** The fetch was voided by a connect/disconnect while it ran: asking again is the right move. */
 export class Retry extends Error { constructor() { super('Try again'); this.name = 'Retry'; } }
 export const FRESH_MS = 5 * 60_000;
 
-export function createData({ auth, cache, load, patch, now = Date.now }: {
+export function createData({ auth, cache, load, loadShared, patch, now = Date.now }: {
   auth: ReturnType<typeof createAuth>;
   cache: CacheStore;
   load(uid: string, idToken: string): Promise<{ raws: RawMovie[]; settings: Settings }>;
+  loadShared(uid: string, idToken: string): Promise<RawMovie[]>; // docIds; this module prefixes them
   patch(uid: string, idToken: string, id: string, watched: boolean): Promise<void>;
   now?: () => number;
 }) {
@@ -28,9 +37,14 @@ export function createData({ auth, cache, load, patch, now = Date.now }: {
     const g = gen, start = n;
     const p: Promise<Cache> = (async () => {
       const { uid, idToken } = await auth.getIdToken();
-      const { raws, settings } = await load(uid, idToken);
-      for (const r of raws) { const e = patched.get(r.id); if (e && e.n > start) r.data.watched = e.watched; }
-      const c: Cache = { uid, raws, settings, at: now() };
+      let sharedFailed = false; // one failing shared read must not break the own list; keep the last good shared picks instead
+      const prev = await cache.get();
+      const kept = prev?.uid === uid ? prev.shared ?? [] : [];
+      const [{ raws, settings }, fresh] = await Promise.all([load(uid, idToken), loadShared(uid, idToken).catch(() => { sharedFailed = true; return undefined; })]);
+      const shared = fresh ?? kept;
+      if (fresh) for (const r of fresh) r.id = SHARED + r.id;
+      for (const r of [...raws, ...shared]) { const e = patched.get(r.id); if (e && e.n > start) r.data.watched = e.watched; }
+      const c: Cache = { uid, raws, shared, settings, at: now(), sharedFailed: sharedFailed || undefined };
       return queueCacheWrite(async () => {
         if (g !== gen) throw new Retry(); // connect/disconnect happened while loading
         if ((await auth.store.get())?.uid !== uid) throw new NotConnected(); // disconnected or switched account while loading
@@ -54,7 +68,7 @@ export function createData({ auth, cache, load, patch, now = Date.now }: {
       const c = await cache.get();
       const have = c?.uid === uid ? c : undefined;
       if (have && !force) {
-        const stale = now() - have.at >= FRESH_MS;
+        const stale = !!have.sharedFailed || now() - have.at >= FRESH_MS; // a failed shared read is retried on the next open, not in 5 minutes
         if (stale) fetchAll().catch(() => {});
         return { cache: have, stale };
       }
@@ -79,7 +93,7 @@ export function createData({ auth, cache, load, patch, now = Date.now }: {
       await queueCacheWrite(async () => {
         const c = await cache.get();
         if (c?.uid !== uid || g !== gen) return;
-        for (const r of c.raws) if (r.id === id) r.data.watched = watched; // keep the cache in step so the next read does not undo it
+        for (const r of [...c.raws, ...(c.shared ?? [])]) if (r.id === id) r.data.watched = watched; // keep the cache in step so the next read does not undo it
         await cache.set(c);
       });
     },

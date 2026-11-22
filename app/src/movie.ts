@@ -48,3 +48,45 @@ export function toMovie(raw: Raw, id: string, region: string): Movie {
     watched: !!raw.watched,
   };
 }
+
+// What a friend's movie map may contain once it reaches toMovie. The rules check only top-level types and counts, never list items or the providers map,
+// so every field is rebuilt here with the types toMovie expects and sane caps. Poster/backdrop only from TMDB's image host (no tracking pixels).
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const tmdbImage = (v: unknown) => (typeof v === 'string' && v.startsWith('https://image.tmdb.org/') ? v.slice(0, 500) : undefined);
+const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
+const names = (v: unknown) => list(v, 50).flatMap((x) => (typeof (x as Raw)?.name === 'string' ? [{ name: (x as Raw).name.slice(0, 100) }] : []));
+
+function cleanMovie(m: Raw, region: string): Raw | null {
+  if (!m || typeof m !== 'object' || typeof m.tmdbId !== 'number' || !Number.isFinite(m.tmdbId) || (m.mediaType !== 'movie' && m.mediaType !== 'tv')) return null;
+  const p = m.providers?.[region];
+  return {
+    tmdbId: m.tmdbId, mediaType: m.mediaType, title: str(m.title, 300) ?? '',
+    year: num(m.year), rating: num(m.rating), runtimeMin: num(m.runtimeMin), seasons: num(m.seasons),
+    overview: str(m.overview, 3000), tagline: str(m.tagline, 500), director: str(m.director, 200),
+    genres: list(m.genres, 20).flatMap((g) => (typeof g === 'string' ? [g.slice(0, 50)] : [])),
+    cast: list(m.cast, 20).flatMap((c) => (typeof (c as Raw)?.name === 'string' && typeof (c as Raw)?.character === 'string'
+      ? [{ name: (c as Raw).name.slice(0, 100), character: (c as Raw).character.slice(0, 100) }] : [])).slice(0, 6),
+    posterUrl: tmdbImage(m.posterUrl), backdropUrl: tmdbImage(m.backdropUrl),
+    trailerUrl: str(m.trailerUrl, 500), // only its ?v= key is read (never loaded as an image), so any https host is harmless
+    providers: { [region]: { stream: names(p?.stream), rent: names(p?.rent) } },
+  };
+}
+
+// A received pick (users/{me}/shared doc) as a Movie, or null when it is unusable. `id` is `shared_${docId}`.
+// The one place both the app and the extension convert a friend's data: it never throws (a poisoned pick is skipped, not a blank page).
+export const sharedMovie = (raw: Raw, id: string, region: string): Movie | null => {
+  try {
+    if (typeof raw?.fromUid !== 'string' || typeof raw.fromUsername !== 'string') return null;
+    const movie = cleanMovie(raw.movie, region);
+    if (!movie) return null;
+    const c = raw.createdAt as { toDate(): Date } | string | undefined; // Timestamp in the app, ISO string from REST
+    // at falls back to now while createdAt is a pending (null) server timestamp or missing
+    const at = typeof c === 'string' ? c : c?.toDate().toISOString() ?? new Date().toISOString();
+    return { ...toMovie(movie, id, region), shared: { fromUid: raw.fromUid, fromUsername: raw.fromUsername, at }, watched: !!raw.watched };
+  } catch {
+    return null;
+  }
+};
+
+export const present = <T>(x: T | null): x is T => x !== null;

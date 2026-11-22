@@ -3,9 +3,53 @@ rules_version = '2';
 // Enforces PLAN.md section 4 for clients. The worker uses the Admin SDK, which bypasses these rules.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function isUid(u) {
+      return request.auth != null && request.auth.uid == u;
+    }
+
+    // Public directory, signed-in users only. Email is never stored here.
+    function profileOf(u) {
+      return get(/databases/$(database)/documents/profiles/$(u)).data;
+    }
+
+    // Username claim: usernames/{lowercaseName} = { uid }. Written in one batch together with the profile, so there is never a half-written state.
+    match /usernames/{name} {
+      allow get: if request.auth != null; // get only: claim checks need no listing
+      allow create: if request.auth != null
+        && name.matches('^[a-z0-9._]{3,20}$')
+        && !(name in ['admin', 'reelpicks', 'support', 'root', 'me', 'help'])
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.usernameLower == name;
+      // no update/delete (usernames are permanent in v1)
+    }
+
+    match /profiles/{uid} {
+      allow get: if request.auth != null;
+      // ponytail: prefix search is capped at 10 rows per query; a client could still page through all profiles. Acceptable: profiles hold no email.
+      allow list: if request.auth != null && request.query.limit <= 10;
+      allow create: if isUid(uid)
+        && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'name'])
+        && request.resource.data.keys().hasAll(['username', 'usernameLower', 'name'])
+        && request.resource.data.usernameLower is string
+        && request.resource.data.usernameLower.matches('^[a-z0-9._]{3,20}$')
+        && request.resource.data.username == request.resource.data.usernameLower
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == request.auth.uid;
+      allow update: if isUid(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60;
+    }
+
+    // "Outgoing requests": collection-group query friendRequests where fromUid == me. Only the sender's own docs can match; nothing else is listable.
+    match /{path=**}/friendRequests/{fromUid} {
+      allow list: if request.auth != null && resource.data.fromUid == request.auth.uid;
+    }
+
     match /users/{uid} {
       function isOwner() {
-        return request.auth != null && request.auth.uid == uid;
+        return isUid(uid);
       }
 
       // Settings: { region, services, localStt }
@@ -39,6 +83,87 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['watched'])
           && request.resource.data.watched is bool;
         // no client create
+      }
+
+      // ---- Friends and sharing (see docs/superpowers/specs/2026-11-21-friends-sharing-design.md) ----
+      // `uid` here is the inbox owner. A friend can only ever write into `shared`; no rule below lets a friend read anything of this user.
+
+      // Request to become friends. Doc id = the sender's uid. Read/decline: the recipient; the sender may only cancel (delete).
+      match /friendRequests/{fromUid} {
+        allow read: if isOwner();
+        allow delete: if isOwner() || isUid(fromUid);
+        allow create: if isUid(fromUid)
+          && fromUid != uid
+          && request.resource.data.keys().hasOnly(['fromUid', 'fromUsername', 'fromName', 'createdAt'])
+          && request.resource.data.keys().hasAll(['fromUid', 'fromUsername', 'fromName', 'createdAt'])
+          && request.resource.data.fromUid == fromUid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.fromUsername == profileOf(fromUid).username
+          && request.resource.data.fromName == profileOf(fromUid).name
+          && !exists(/databases/$(database)/documents/users/$(uid)/friends/$(fromUid));
+        // no update
+      }
+
+      // Friend list, owner-readable only. Accepting is ONE batch: both friend docs + delete the request. The request lives at users/{acceptor}/friendRequests/{requester}.
+      // The request must exist before AND be deleted in the same batch (existsAfter), so a stale request cannot be reused to re-friend after an unfriend.
+      match /friends/{other} {
+        allow read: if isOwner();
+        allow delete: if isOwner() || isUid(other);
+        allow create: if request.auth != null && uid != other
+          && request.resource.data.keys().hasOnly(['uid', 'username', 'name', 'since'])
+          && request.resource.data.keys().hasAll(['uid', 'username', 'name', 'since'])
+          && request.resource.data.uid == other
+          && request.resource.data.since == request.time
+          && request.resource.data.username == profileOf(other).username
+          && request.resource.data.name == profileOf(other).name
+          && ((isUid(uid)   // acceptor writes their own side
+               && exists(/databases/$(database)/documents/users/$(uid)/friendRequests/$(other))
+               && !existsAfter(/databases/$(database)/documents/users/$(uid)/friendRequests/$(other)))
+              || (isUid(other)  // acceptor writes the requester's side (the mirror doc)
+               && exists(/databases/$(database)/documents/users/$(other)/friendRequests/$(uid))
+               && !existsAfter(/databases/$(database)/documents/users/$(other)/friendRequests/$(uid))));
+        // no update
+      }
+
+      // Received picks. Doc id = {fromUid}_{mediaType}_{tmdbId}: resending is a create on an existing doc, which is refused (no sender update).
+      match /shared/{sharedId} {
+        function movieStr(m, k, n) { return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= n); }
+        function movieNum(m, k) { return !(k in m) || m[k] == null || m[k] is number; }
+        // Rules cannot loop, so list items are not checked, only the count. ponytail: providers values, cast elements, genres elements and the tmdbId range are bounded only by the 1 MB doc limit.
+        // Images (poster, backdrop) only from TMDB's host: any other host would be a tracking pixel for the sender. A trailer URL is never loaded as an image
+        // (only its ?v= key is parsed), so it may be any https URL.
+        function movieUrl(m, k, re) { return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= 500 && m[k].matches(re)); }
+        function movieList(m, k) { return !(k in m) || m[k] == null || (m[k] is list && m[k].size() <= 100); }
+        function validMovie(m) {
+          return m is map
+            && m.keys().hasOnly(['tmdbId', 'mediaType', 'title', 'year', 'overview', 'posterUrl', 'backdropUrl', 'rating', 'genres',
+                                 'trailerUrl', 'tagline', 'runtimeMin', 'seasons', 'director', 'cast', 'providers'])
+            && m.keys().hasAll(['tmdbId', 'mediaType', 'title'])
+            && m.tmdbId is int
+            && m.mediaType in ['movie', 'tv']
+            && m.title is string && m.title.size() <= 300
+            && movieStr(m, 'overview', 3000) && movieStr(m, 'tagline', 500) && movieStr(m, 'director', 200)
+            && movieUrl(m, 'posterUrl', '^https://image\\.tmdb\\.org/.*') && movieUrl(m, 'backdropUrl', '^https://image\\.tmdb\\.org/.*') && movieUrl(m, 'trailerUrl', '^https://.*')
+            && movieNum(m, 'year') && movieNum(m, 'rating') && movieNum(m, 'runtimeMin') && movieNum(m, 'seasons')
+            && movieList(m, 'genres') && movieList(m, 'cast')
+            && (!('providers' in m) || m.providers == null || (m.providers is map && m.providers.size() <= 250));
+        }
+
+        allow read, delete: if isOwner();
+        allow update: if isOwner()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['watched'])
+          && request.resource.data.watched is bool;
+        allow create: if request.auth != null
+          && request.auth.uid != uid
+          && request.resource.data.keys().hasOnly(['fromUid', 'fromUsername', 'createdAt', 'watched', 'movie'])
+          && request.resource.data.keys().hasAll(['fromUid', 'fromUsername', 'createdAt', 'watched', 'movie'])
+          && request.resource.data.fromUid == request.auth.uid
+          && request.resource.data.fromUsername == profileOf(request.auth.uid).username
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.watched == false
+          && validMovie(request.resource.data.movie)
+          && sharedId == request.auth.uid + '_' + request.resource.data.movie.mediaType + '_' + string(request.resource.data.movie.tmdbId)
+          && exists(/databases/$(database)/documents/users/$(uid)/friends/$(request.auth.uid));
       }
     }
   }

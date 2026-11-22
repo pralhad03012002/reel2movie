@@ -11,6 +11,7 @@ import {
 import { Check, ExternalLink, Play, Star, Volume2, VolumeX, X } from 'lucide-react';
 import './tokens.css';
 import { REF_DATE } from './catalog';
+import { sharedLabel } from '../social-lib.js';
 import type { Movie, Provider } from './types';
 
 const EASE = [0.23, 1, 0.32, 1] as const;
@@ -83,6 +84,19 @@ const item: Variants = {
   show: { opacity: 1, y: 0, transition: { duration: 0.32, ease: EASE } },
   exit: { opacity: 0, transition: { duration: 0.1 } },
 };
+// A received pick: who sent it and when (replaces the creators block, which a shared pick does not have).
+const SharedFrom: FC<{ from: string; at: string }> = ({ from, at }) => (
+  <Item>
+    <div className="flex items-center gap-3">
+      <Avatar name={from} size={34} />
+      <div className="min-w-0 leading-tight">
+        <p className="text-[14.5px]">Shared · from <span className="font-medium">@{from}</span></p>
+        <p className="mt-1 text-[12px] text-[var(--rp-faint)]">{ago(at)}</p>
+      </div>
+    </div>
+  </Item>
+);
+
 const Item: FC<{ children: ReactNode; className?: string }> = ({ children, className }) => (
   <motion.div variants={item} className={className}>
     {children}
@@ -381,6 +395,7 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
                     </h2>
                   </Item>
                   <Item className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[14px] text-[var(--rp-muted)]">
+                    {m.shared && <span className="rounded-full bg-[var(--rp-line-strong)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--rp-text)]">{sharedLabel(m)}</span>}
                     {meta.map((t, i) => (
                       <span key={i}>{t}</span>
                     ))}
@@ -496,39 +511,43 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
                     )}
                   </Item>
 
-                  <Item>
-                    <div className="mb-4 flex items-center gap-3">
-                      <span className="flex -space-x-2">
-                        {m.recommendations.slice(0, 4).map((r, i) => (
-                          <Avatar key={r.handle + i} name={r.creator} size={30} ring />
+                  {m.shared ? (
+                    <SharedFrom from={m.shared.fromUsername} at={m.shared.at} />
+                  ) : (
+                    <Item>
+                      <div className="mb-4 flex items-center gap-3">
+                        <span className="flex -space-x-2">
+                          {m.recommendations.slice(0, 4).map((r, i) => (
+                            <Avatar key={r.handle + i} name={r.creator} size={30} ring />
+                          ))}
+                        </span>
+                        <p className="text-[14.5px] font-semibold text-[var(--rp-accent)]">
+                          Recommended by {n} creator{n === 1 ? '' : 's'}
+                        </p>
+                      </div>
+                      <ul className="space-y-4">
+                        {shown.map((r, i) => (
+                          <li key={r.handle + i} className="flex gap-3">
+                            <Avatar name={r.creator} size={34} />
+                            <div className="min-w-0">
+                              <p className="text-[14px] leading-tight">
+                                {r.postUrl ? <a href={r.postUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline-offset-4 hover:underline">{r.creator}</a> : <span className="font-medium">{r.creator}</span>}
+                                {r.handle && <> <span className="text-[var(--rp-muted)]">{r.handle}</span></>}
+                              </p>
+                              <p className="mt-0.5 text-[12px] text-[var(--rp-faint)]">{ago(r.at)}</p>
+                              {r.quote && <p className="rp-display mt-1.5 text-[14.5px] italic leading-snug text-[var(--rp-text)]/80">&ldquo;{r.quote}&rdquo;</p>}
+                            </div>
+                          </li>
                         ))}
-                      </span>
-                      <p className="text-[14.5px] font-semibold text-[var(--rp-accent)]">
-                        Recommended by {n} creator{n === 1 ? '' : 's'}
-                      </p>
-                    </div>
-                    <ul className="space-y-4">
-                      {shown.map((r, i) => (
-                        <li key={r.handle + i} className="flex gap-3">
-                          <Avatar name={r.creator} size={34} />
-                          <div className="min-w-0">
-                            <p className="text-[14px] leading-tight">
-                              {r.postUrl ? <a href={r.postUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline-offset-4 hover:underline">{r.creator}</a> : <span className="font-medium">{r.creator}</span>}
-                              {r.handle && <> <span className="text-[var(--rp-muted)]">{r.handle}</span></>}
-                            </p>
-                            <p className="mt-0.5 text-[12px] text-[var(--rp-faint)]">{ago(r.at)}</p>
-                            {r.quote && <p className="rp-display mt-1.5 text-[14.5px] italic leading-snug text-[var(--rp-text)]/80">&ldquo;{r.quote}&rdquo;</p>}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                    {recs.length > 4 && (
-                      <button type="button" onClick={() => setAllCreators((v) => !v)}
-                        className="mt-3 inline-flex min-h-11 items-center text-[13.5px] font-medium text-[var(--rp-muted)] underline-offset-4 hover:text-[var(--rp-text)] hover:underline">
-                        {allCreators ? 'Show fewer' : `Show all ${recs.length}`}
-                      </button>
-                    )}
-                  </Item>
+                      </ul>
+                      {recs.length > 4 && (
+                        <button type="button" onClick={() => setAllCreators((v) => !v)}
+                          className="mt-3 inline-flex min-h-11 items-center text-[13.5px] font-medium text-[var(--rp-muted)] underline-offset-4 hover:text-[var(--rp-text)] hover:underline">
+                          {allCreators ? 'Show fewer' : `Show all ${recs.length}`}
+                        </button>
+                      )}
+                    </Item>
+                  )}
 
                   {onRemove && <Item>
                     <button type="button" onClick={() => { if (confirm(`Remove "${m.title}" from your list?`)) { onRemove(m.id); onClose(); } }}

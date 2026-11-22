@@ -1,9 +1,10 @@
-// Firestore REST: typed-value decoder, movie list, settings, and the one write (`watched`). Reads need the owner's ID token.
+// Firestore REST: typed-value decoder, movie + shared-pick lists, settings, and the one write (`watched`, on an own or a shared pick). Reads need the owner's ID token.
 import { firebaseConfig } from '../../app/src/firebase-config.js'; // public identifiers, not secrets
+import { SHARED, wellFormed } from '../../app/src/social-lib.js';
 
 const BASE = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents`;
 
-export interface Settings { region: string; services: string[]; localStt: boolean }
+export interface Settings { region: string; services: string[] }
 export interface RawMovie { id: string; data: Record<string, any> }
 
 // Firestore typed JSON -> plain JS. integerValue arrives as a string; timestampValue stays an ISO string.
@@ -26,22 +27,33 @@ const authInit = (idToken: string, init: RequestInit = {}): RequestInit => ({ ..
 // The message carries only the status, never the URL (it can hold the uid) or the token.
 const fail = (status: number) => new Error(`Firestore request failed (${status})`);
 
-export async function listMovies(uid: string, idToken: string, f: Fetch = fetch): Promise<RawMovie[]> {
+async function listCollection(uid: string, name: string, idToken: string, f: Fetch): Promise<RawMovie[]> {
   const out: RawMovie[] = [];
   let pageToken = '';
   do {
-    const res = await f(`${BASE}/users/${encodeURIComponent(uid)}/movies?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, authInit(idToken));
+    const res = await f(`${BASE}/users/${encodeURIComponent(uid)}/${name}?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, authInit(idToken));
     if (!res.ok) throw fail(res.status);
     const body = await res.json();
     for (const d of body.documents ?? []) out.push({ id: String(d.name).split('/').pop()!, data: decodeFields(d.fields) });
     pageToken = body.nextPageToken ?? '';
   } while (pageToken);
-  // newest first, like the web app (ISO timestamps compare as strings)
-  return out.sort((a, b) => String(b.data.updatedAt ?? '9').localeCompare(String(a.data.updatedAt ?? '9')));
+  return out;
+}
+
+// newest first, like the web app (ISO timestamps compare as strings)
+const newestFirst = (raws: RawMovie[], key: string) => raws.sort((a, b) => String(b.data[key] ?? '9').localeCompare(String(a.data[key] ?? '9')));
+
+export async function listMovies(uid: string, idToken: string, f: Fetch = fetch): Promise<RawMovie[]> {
+  return newestFirst(await listCollection(uid, 'movies', idToken, f), 'updatedAt');
+}
+
+/** Picks friends sent (users/{uid}/shared). The movie map is untrusted; malformed docs are skipped, as in the web app. */
+export async function listShared(uid: string, idToken: string, f: Fetch = fetch): Promise<RawMovie[]> {
+  return newestFirst((await listCollection(uid, 'shared', idToken, f)).filter((r) => wellFormed(r.data)), 'createdAt');
 }
 
 export async function getSettings(uid: string, idToken: string, f: Fetch = fetch): Promise<Settings> {
-  const defaults: Settings = { region: 'IN', services: [], localStt: false };
+  const defaults: Settings = { region: 'IN', services: [] };
   const res = await f(`${BASE}/users/${encodeURIComponent(uid)}`, authInit(idToken));
   if (res.status === 404) return defaults;
   if (!res.ok) throw fail(res.status);
@@ -49,7 +61,8 @@ export async function getSettings(uid: string, idToken: string, f: Fetch = fetch
 }
 
 export async function setWatched(uid: string, idToken: string, id: string, watched: boolean, f: Fetch = fetch): Promise<void> {
-  const url = `${BASE}/users/${encodeURIComponent(uid)}/movies/${encodeURIComponent(id)}?updateMask.fieldPaths=watched&currentDocument.exists=true`;
+  const [col, doc] = id.startsWith(SHARED) ? ['shared', id.slice(SHARED.length)] : ['movies', id]; // received picks live in users/{uid}/shared/{docId}
+  const url = `${BASE}/users/${encodeURIComponent(uid)}/${col}/${encodeURIComponent(doc)}?updateMask.fieldPaths=watched&currentDocument.exists=true`;
   const res = await f(url, authInit(idToken, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { watched: { booleanValue: watched } } }) }));
   if (!res.ok) throw fail(res.status);
 }

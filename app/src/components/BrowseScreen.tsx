@@ -1,11 +1,14 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Search, SlidersHorizontal, Star, Undo2, X } from 'lucide-react';
-import { ALL_GENRES, SORT_LABELS, type GenreSummary, type Movie, type SortKey } from './types';
+import { ALL_GENRES, SORT_LABELS, type GenreSummary, type Movie, type SortKey, type Source } from './types';
 import {
-  NO_FILTERS, activeFilterCount, filterMovies, highlightRanges, queryTokens, searchMovies, sortMovies,
+  NO_FILTERS, inGenre, activeFilterCount, filterMovies, highlightRanges, queryTokens, searchMovies, sortMovies,
   type Filters, type Match,
 } from './catalog';
+import { sharedLabel } from '../social-lib.js';
+import { hue, initials } from './avatar';
+import { SOURCE_EMPTY } from './SourceFilter';
 import './Browse.css';
 
 const EASE = [0.23, 1, 0.32, 1] as const;
@@ -27,10 +30,9 @@ const Hl: FC<{ text: string; tokens: string[] }> = ({ text, tokens }) => {
   return <>{out}</>;
 };
 
-const initials = (name: string) => name.replace(/[^\p{L}\s]/gu, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-const hue = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
 
 const Creators: FC<{ movie: Movie }> = ({ movie }) => {
+  if (movie.shared) return <span className="bs-creators"><span className="bs-shared">Shared</span><span className="bs-from">@{movie.shared.fromUsername}</span></span>;
   const n = movie.recommendations.length;
   return (
     <span className="bs-creators">
@@ -46,7 +48,7 @@ const Creators: FC<{ movie: Movie }> = ({ movie }) => {
 
 /* ---------- tabs with sliding indicator ---------- */
 interface TabItem { id: string; label: string; count: number }
-const Tabs: FC<{ items: TabItem[]; value: string; onChange: (id: string) => void; label: string; variant: 'line' | 'pill'; muted?: boolean }> = ({
+export const Tabs: FC<{ items: TabItem[]; value: string; onChange: (id: string) => void; label: string; variant: 'line' | 'pill' | 'quiet'; muted?: boolean }> = ({
   items, value, onChange, label, variant, muted,
 }) => {
   const list = useRef<HTMLDivElement>(null);
@@ -230,7 +232,7 @@ const SortMenu: FC<{ sort: SortKey; setSort: (s: SortKey) => void; filters: Filt
                 <legend>Streaming on</legend>
                 <div className="bs-chips">
                   {([[false, 'Anything'], [true, 'My services']] as const).map(([v, l]) => (
-                    <Chip key={l} name="bs-mine" checked={filters.mine === v} onPick={() => setFilters({ ...filters, mine: v })}>{l}</Chip>
+                    <Chip key={l} name="bs-services" checked={filters.onMyServices === v} onPick={() => setFilters({ ...filters, onMyServices: v })}>{l}</Chip>
                   ))}
                 </div>
               </fieldset>
@@ -246,8 +248,9 @@ const SortMenu: FC<{ sort: SortKey; setSort: (s: SortKey) => void; filters: Filt
 /* ---------- movie card ---------- */
 interface CardProps {
   movie: Movie; index: number; onOpen: (m: Movie) => void; onToggle: (id: string) => void; tokens: string[]; match?: Match; grid?: boolean;
+  selecting?: boolean; picked?: boolean; onSelect?: (id: string) => void; // share mode: the tile ticks instead of opening
 }
-const MovieCard = memo(function MovieCard({ movie, index, onOpen, onToggle, tokens, match, grid }: CardProps) {
+const MovieCard = memo(function MovieCard({ movie, index, onOpen, onToggle, tokens, match, grid, selecting, picked, onSelect }: CardProps) {
   const [busy, setBusy] = useState(false);
   const reduce = useReducedMotion();
   const li = useRef<HTMLLIElement>(null);
@@ -267,18 +270,22 @@ const MovieCard = memo(function MovieCard({ movie, index, onOpen, onToggle, toke
       ref={li}
       className="bs-item"
       data-grid={grid || undefined}
+      data-selecting={selecting || undefined}
+      data-picked={picked || undefined}
       initial={reduce ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0, transition: { duration: 0.3, ease: EASE, delay: Math.min(index, 8) * 0.03 } }}
     >
       <button
         type="button"
         className="bs-card"
-        onClick={() => onOpen(movie)}
-        aria-label={`${movie.title}, ${movie.year}. Rated ${movie.rating.toFixed(1)}. Recommended by ${n} ${n === 1 ? 'creator' : 'creators'}`}
+        onClick={() => (selecting ? onSelect?.(movie.id) : onOpen(movie))}
+        aria-pressed={selecting ? !!picked : undefined}
+        aria-label={`${movie.title}, ${movie.year}. Rated ${movie.rating.toFixed(1)}. ${movie.shared ? sharedLabel(movie) : `Recommended by ${n} ${n === 1 ? 'creator' : 'creators'}`}`}
       >
         <span className="bs-lift">
           <span className="bs-poster" style={{ borderRadius: 10 }}>
             <img src={movie.poster} alt={movie.title} loading="lazy" decoding="async" draggable={false} />
+            {selecting && <span className="bs-check" aria-hidden>{picked && <Check size={15} strokeWidth={3} />}</span>}
             {movie.watched && <span className="bs-watched"><Check size={12} aria-hidden /> Watched</span>}
           </span>
         </span>
@@ -338,9 +345,11 @@ interface BrowseProps {
   movies: Movie[]; genres: GenreSummary[]; initialGenre: string; myServices: string[]; account: ReactNode;
   onOpen: (m: Movie) => void; onBack: () => void; onToggleWatched: (id: string) => void;
   backIcon?: 'back' | 'close'; // 'close' (extension): an X after the account slot instead of the back chevron
-  strip?: ReactNode; // optional extra controls in the tabs bar, before the sort menu (extension: the "On this site" chips)
+  strip?: ReactNode | ((genre: string) => ReactNode); // optional extra controls in the tabs bar, before the sort menu (extension: the "On this site" chips; app: the Mine/Shared/All filter, which needs the current genre for its counts)
+  source?: Source; onSource?: (s: Source) => void; // app only: which source `movies` was narrowed to, for the empty state
+  selecting?: boolean; selected?: Set<string>; onSelect?: (id: string) => void; onVisible?: (ids: string[]) => void; // app only: share mode (tiles tick instead of opening; onVisible reports the ids on screen)
 }
-export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, myServices, account, onOpen, onBack, onToggleWatched, backIcon = 'back', strip }) => {
+export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, myServices, account, onOpen, onBack, onToggleWatched, backIcon = 'back', strip, source = 'all', onSource, selecting, selected, onSelect, onVisible }) => {
   const [genre, setGenre] = useState(initialGenre);
   const [status, setStatus] = useState<Status>('unwatched');
   const [sort, setSort] = useState<SortKey>('popular');
@@ -350,7 +359,6 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
 
   const tokens = useMemo(() => queryTokens(query), [query]);
   const searching = tokens.length > 0;
-  const inGenre = (m: Movie, g: string) => g === ALL_GENRES || m.genres.includes(g);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -378,6 +386,8 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
     const src = searching ? hits.map((h) => h.movie) : inG;
     return { unwatched: src.filter((m) => !m.watched).length, watched: src.filter((m) => m.watched).length };
   }, [searching, hits, inG]);
+  const shownIds = useMemo(() => (searching ? hits.map((h) => h.movie.id) : pool.map((m) => m.id)), [searching, hits, pool]);
+  useEffect(() => { if (selecting) onVisible?.(shownIds); }, [selecting, shownIds, onVisible]);
   const rawPool = useMemo(() => movies.filter((m) => m.watched === w && inGenre(m, genre)).length, [movies, w, genre]);
 
   const shelves = useMemo(() => {
@@ -396,13 +406,15 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
   const clearFilters = () => setFilters(NO_FILTERS);
   const card = (m: Movie, i: number, shelf: string, match?: Match, grid?: boolean) => (
     <MovieCard key={`${shelf}:${m.id}`} movie={m} index={i}
-      onOpen={onOpen} onToggle={onToggleWatched} tokens={tokens} match={match} grid={grid} />
+      onOpen={onOpen} onToggle={onToggleWatched} tokens={tokens} match={match} grid={grid}
+      selecting={selecting} picked={selecting && selected?.has(m.id)} onSelect={onSelect} />
   );
 
   const empty = (() => {
     if (searching) {
       return { h: `No match for “${query.trim()}”`, p: `Nothing in either tab matches. Try a title, an actor, a director, a year or a creator’s handle.${activeFilterCount(filters) ? ' Filters are narrowing the search too.' : ''}`, act: 'Clear search', go: () => setQuery('') };
     }
+    if (source !== 'all' && !movies.some((m) => inGenre(m, genre))) return { ...SOURCE_EMPTY[source], act: 'Show all', go: () => onSource?.('all') };
     if (rawPool > 0) return { h: 'No films match these filters', p: 'Loosen the rating or recency filter to see more.', act: 'Clear filters', go: clearFilters };
     const where = genre === ALL_GENRES ? '' : ` in ${genre}`;
     return status === 'watched'
@@ -411,7 +423,7 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
   })();
 
   return (
-    <div className="bs-root min-h-screen w-full">
+    <div className={`bs-root min-h-screen w-full${selecting ? ' is-selecting' : ''}`}>
       <div className="bs-top">
         <header className="bs-head">
           {backIcon === 'back' && <button type="button" className="bs-back" onClick={onBack} aria-label="Back to genre tiles"><ChevronLeft size={20} aria-hidden /></button>}
@@ -449,7 +461,7 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
             onChange={(s) => { setQuery(''); setStatus(s as Status); }}
             items={[{ id: 'unwatched', label: 'Unwatched', count: counts.unwatched }, { id: 'watched', label: 'Watched', count: counts.watched }]}
           />
-          {strip}
+          {typeof strip === 'function' ? strip(searching ? ALL_GENRES : genre) : strip}
           <SortMenu sort={sort} setSort={setSort} filters={filters} setFilters={setFilters} hasServices={myServices.length > 0} />
         </div>
       </div>

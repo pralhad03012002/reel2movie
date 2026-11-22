@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAuth, NotConnected, type Connection, type Store } from '../src/auth.ts';
-import { createData, Retry, type Cache } from '../src/data.ts';
+import { createData, moviesOf, Retry, type Cache } from '../src/data.ts';
 
 const gate = () => { let go!: () => void; const p = new Promise<void>((r) => { go = r; }); return { p, go }; };
 const conn = (uid = 'u', rt = 'R1'): Connection => ({ uid, email: 'e', refreshToken: rt, idToken: 'T', expiresAt: 9e12 });
 const raw = (id: string, watched = false) => ({ id, data: { watched } as any });
-const settings = { region: 'IN', services: [], localStt: false } as any;
+const settings = { region: 'IN', services: [] } as any;
 
-function rig(opts: { cache?: Cache; load?: () => Promise<{ raws: any[]; settings: any }>; patch?: () => Promise<void> } = {}) {
+function rig(opts: { cache?: Cache; load?: () => Promise<{ raws: any[]; settings: any }>; loadShared?: () => Promise<any[]>; patch?: (...a: any[]) => Promise<void> } = {}) {
   const st: { conn: Connection | null; cache: Cache | undefined } = { conn: conn(), cache: opts.cache };
   const store: Store = { get: async () => st.conn, set: async (c) => { st.conn = c; }, clear: async () => { st.conn = null; st.cache = undefined; } };
   const auth = createAuth({ store, now: () => 0 });
@@ -16,6 +16,7 @@ function rig(opts: { cache?: Cache; load?: () => Promise<{ raws: any[]; settings
     auth, now: () => 1_000_000,
     cache: { get: async () => st.cache, set: async (c) => { st.cache = c; } },
     load: opts.load ?? (async () => ({ raws: [raw('a')], settings })),
+    loadShared: opts.loadShared ?? (async () => []),
     patch: opts.patch ?? (async () => {}),
   });
   return { st, auth, data };
@@ -139,4 +140,60 @@ test('a fetch voided by reset rejects with Retry, not NotConnected', async () =>
   await new Promise((r) => setTimeout(r, 5));
   data.reset(); g.go();
   await assert.rejects(p, Retry);
+});
+
+const sraw = (docId: string, tmdbId: number, watched = false) => ({ id: docId, data: { fromUid: 'b', fromUsername: 'bob', createdAt: '2025-01-01T00:00:00Z', watched, movie: { tmdbId, mediaType: 'movie', title: `S${tmdbId}`, genres: [] } } as any });
+const own = (tmdbId: number) => ({ id: `movie_${tmdbId}`, data: { tmdbId, mediaType: 'movie', title: `O${tmdbId}`, genres: [], watched: false } as any });
+
+test('moviesOf merges own + shared, drops a shared pick the user already owns, and an old cache without shared loads', () => {
+  const c: Cache = { uid: 'u', raws: [own(1)], shared: [sraw('shared_b_movie_1', 1), sraw('shared_b_movie_2', 2)], settings, at: 0 };
+  assert.deepEqual(moviesOf(c).map((m) => [m.id, m.title, !!m.shared]), [['movie_1', 'O1', false], ['shared_b_movie_2', 'S2', true]]);
+  const old = { uid: 'u', raws: [own(1)], settings, at: 0 } as Cache; // written before shared existed
+  assert.deepEqual(moviesOf(old).map((m) => m.id), ['movie_1']);
+});
+
+test('fetchAll caches shared picks under shared_ ids', async () => {
+  const { data } = rig({ loadShared: async () => [sraw('b_movie_2', 2)], load: async () => ({ raws: [own(1)], settings }) });
+  const c = await data.fetchAll();
+  assert.deepEqual(c.shared!.map((r) => r.id), ['shared_b_movie_2']);
+  assert.equal(c.sharedFailed, undefined);
+});
+
+test('a failing shared read keeps the own list and the last good shared picks (same uid) and flags it; no cache: empty', async () => {
+  const last: Cache = { uid: 'u', raws: [], shared: [sraw('shared_b_movie_2', 2)], settings, at: 0 };
+  const bad = rig({ cache: last, loadShared: async () => { throw new Error('403'); }, load: async () => ({ raws: [own(1)], settings }) });
+  const c = await bad.data.fetchAll();
+  assert.deepEqual([c.raws.length, c.shared!.map((r) => r.id), c.sharedFailed], [1, ['shared_b_movie_2'], true]);
+  assert.deepEqual(bad.st.cache!.shared!.map((r) => r.id), ['shared_b_movie_2']);
+  const other = rig({ cache: { ...last, uid: 'someone-else' }, loadShared: async () => { throw new Error('403'); } }); // another account's picks are never carried over
+  assert.deepEqual((await other.data.fetchAll()).shared, []);
+});
+
+test('a cache with sharedFailed is stale at once, so the next open retries the shared read', async () => {
+  const fresh: Cache = { uid: 'u', raws: [own(1)], shared: [], sharedFailed: true, settings, at: 1_000_000 }; // now() is 1_000_000 in rig: age 0
+  let calls = 0;
+  const { data } = rig({ cache: fresh, loadShared: async () => { calls++; return []; } });
+  assert.equal((await data.getData(false)).stale, true);
+  await data.fetchAll();
+  assert.equal(calls, 1);
+  assert.equal((await data.getData(false)).stale, false); // the retry cleared the flag
+});
+
+test('setWatched on a shared id patches with the prefixed id and updates the cached shared raw', async () => {
+  const ids: string[] = [];
+  const base: Cache = { uid: 'u', raws: [own(1)], shared: [sraw('shared_b_movie_2', 2)], settings, at: 0 };
+  const { st, data } = rig({ cache: base, patch: async (_u, _t, id) => { ids.push(id); } });
+  await data.setWatched('shared_b_movie_2', true);
+  assert.deepEqual(ids, ['shared_b_movie_2']);
+  assert.equal(st.cache!.shared![0].data.watched, true);
+  assert.equal(st.cache!.raws[0].data.watched, false);
+});
+
+test('moviesOf: a poisoned shared pick is skipped, never throws, own and good shared picks stay', () => {
+  const bad = sraw('shared_b_movie_9', 9);
+  bad.data.movie.providers = { IN: { stream: 'boom' } }; bad.data.movie.genres = [{ x: 1 }]; bad.data.movie.cast = 'x'; bad.data.movie.title = { a: 1 };
+  const worse = sraw('shared_b_movie_8', 8);
+  worse.data.movie.tmdbId = 'nope';
+  const c: Cache = { uid: 'u', raws: [own(1)], shared: [bad, worse, sraw('shared_b_movie_2', 2)], settings, at: 0 };
+  assert.deepEqual(moviesOf(c).map((m) => m.id), ['movie_1', 'shared_b_movie_9', 'shared_b_movie_2']); // bad is sanitised (empty fields), worse is skipped
 });

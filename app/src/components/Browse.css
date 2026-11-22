@@ -153,3 +153,13 @@
 .bs-chip .bs-opt { padding: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .bs-opt small { font-size: 12px; font-variant-numeric: tabular-nums; color: rgb(255 255 255 / 0.4); }
 .bs-pop-left .bs-chip .bs-opt { padding: 0; background: none; color: inherit; font-weight: inherit; }
+
+/* received picks: a quiet chip + the sender, in place of the creators line */
+.bs-shared { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--rp-line-strong); color: var(--rp-text); font-size: 11px; font-weight: 600; line-height: 16px; }
+.bs-from { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Mine/Shared/All: quieter than the status pills (no track, soft selection) so Unwatched/Watched stays the primary control */
+.bs-tabs-quiet { gap: 2px; }
+.bs-tabs-quiet .bs-tab { z-index: 1; height: 32px; padding: 0 10px; font-size: 13px; border-radius: 999px; align-items: center; }
+.bs-tabs-quiet .bs-ind { top: 0; bottom: 0; background: var(--rp-line); border-radius: 999px; }
+@media (pointer: coarse) { .bs-tabs-pill .bs-tab, .bs-tabs-quiet .bs-tab { height: 44px; } }

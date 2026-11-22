@@ -1,15 +1,14 @@
 // Service worker. Messages from our own pages (content script, overlay, connect page):
 //   {type:'status'}                      -> {ok, connected, email?}
-//   {type:'getData'}                     -> {ok, movies: Movie[], settings, cachedAt, stale?}  (cache first; stale:true = a refresh is running, ask again with refresh)
+//   {type:'getData'}                     -> {ok, movies: Movie[], settings, cachedAt, stale?, sharedFailed?}  (movies = own + friends' shared picks, ids `shared_…`; sharedFailed: the shared read failed, only own picks; cache first; stale:true = a refresh is running, ask again with refresh)
 //   {type:'refresh'}                     -> same as getData, forces a fetch
-//   {type:'setWatched', id, watched}     -> {ok}
+//   {type:'setWatched', id, watched}     -> {ok}  (a `shared_` id writes the shared pick's own doc)
 //   {type:'disconnect'}                  -> {ok}
 // Failures reply {ok:false, error, notConnected?, retry?} (retry: a connect/disconnect voided the fetch, ask again). From the web app (onMessageExternal): {type:'connect', uid, refreshToken, email}.
 import { createAuth, NotConnected, type Connection } from './auth.ts';
 import { parseConnect } from './connect.ts';
-import { createData, Retry, type Cache } from './data.ts';
-import { getSettings, listMovies, setWatched } from './firestore.ts';
-import { toMovie } from '../../app/src/movie.ts';
+import { createData, moviesOf, Retry, type Cache } from './data.ts';
+import { getSettings, listMovies, listShared, setWatched } from './firestore.ts';
 
 const local = chrome.storage.local;
 try { local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {}); } catch { /* API missing (old Chrome): nothing to restrict */ } // content scripts (and so the site) can never read the token
@@ -24,11 +23,13 @@ const data = createData({
   auth,
   cache: { get: async () => (await local.get('cache')).cache as Cache | undefined, set: (cache) => local.set({ cache }) },
   load: async (uid, idToken) => { const [raws, settings] = await Promise.all([listMovies(uid, idToken), getSettings(uid, idToken)]); return { raws, settings }; },
+  // the reason (an HTTP status or network error, never the URL or token) tells a rules 401/403 from being offline
+  loadShared: (uid, idToken) => listShared(uid, idToken).catch((e) => { console.warn('shared picks unavailable:', e instanceof Error ? e.message : 'error'); throw e; }),
   patch: setWatched,
 });
 
 const reply = ({ cache: c, stale }: { cache: Cache; stale: boolean }) =>
-  ({ ok: true, movies: c.raws.map((r) => toMovie(r.data, r.id, c.settings.region)), settings: c.settings, cachedAt: c.at, ...(stale && { stale: true }) });
+  ({ ok: true, movies: moviesOf(c), settings: c.settings, cachedAt: c.at, ...(stale && { stale: true }), ...(c.sharedFailed && { sharedFailed: true }) });
 
 // RP_DEV builds only (tree-shaken otherwise): browser tests set chrome.storage.local['rp-dev'] = {connected, movies, settings, failWrites?, error?, stale?, fresh?, delay?}
 // and the worker answers from it instead of Firestore.

@@ -23,21 +23,16 @@ html, body { margin: 0; background: #17171a; }
 .ext-chip small { font-size: 11px; font-variant-numeric: tabular-nums; color: rgb(255 255 255 / .45); }
 .ext-chip:hover { color: #fff; background: rgb(255 255 255 / .06); }
 .ext-chip[aria-pressed='true'] { color: #fff; background: rgb(255 255 255 / .12); border-color: rgb(255 255 255 / .2); }
-.ext-chip:active, .ext-icon:active { transform: scale(.97); }
-.ext-icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; border: 0; background: none; color: rgb(255 255 255 / .6); cursor: pointer; transition: background 150ms, color 150ms, transform 120ms var(--rp-ease); }
-.ext-icon:hover { color: #fff; background: rgb(255 255 255 / .08); }
-.ext-spin svg { animation: ext-spin 800ms linear infinite; }
-@keyframes ext-spin { to { transform: rotate(360deg); } }
-
+.ext-chip:active { transform: scale(.97); }
 .ext-div { width: 1px; height: 20px; margin: 0 4px; background: rgb(255 255 255 / .16); }
 .ext-solo .ext-div { display: none; }
 
 /* hit areas: the look stays, the clickable box grows to 40px (mouse) or 44px (touch) */
-.ext-chip, .ext-icon, .ext-acct, .ext .bs-trigger, .ext .bs-close:not(.ext-close) { position: relative; }
-.ext-chip, .ext-icon { --pad: 4px; } .ext-acct, .ext .bs-close { --pad: 2px; } .ext .bs-trigger { --pad: 1px; }
-.ext-chip::before, .ext-icon::before, .ext-acct::before, .ext .bs-trigger::before, .ext .bs-close::before { content: ''; position: absolute; inset: calc(var(--pad) * -1) -2px; }
+.ext-chip, .ext-acct, .ext .bs-trigger, .ext .bs-close:not(.ext-close) { position: relative; }
+.ext-chip { --pad: 4px; } .ext-acct, .ext .bs-close { --pad: 2px; } .ext .bs-trigger { --pad: 1px; }
+.ext-chip::before, .ext-acct::before, .ext .bs-trigger::before, .ext .bs-close::before { content: ''; position: absolute; inset: calc(var(--pad) * -1) -2px; }
 @media (pointer: coarse) {
-  .ext-chip, .ext-icon { --pad: 6px; } .ext-acct, .ext .bs-close { --pad: 4px; } .ext .bs-trigger { --pad: 3px; }
+  .ext-chip { --pad: 6px; } .ext-acct, .ext .bs-close { --pad: 4px; } .ext .bs-trigger { --pad: 3px; }
 }
 
 /* skeleton */
@@ -57,17 +52,22 @@ html, body { margin: 0; background: #17171a; }
 
 /* popup-sized (about 700x500): tighter gutters and posters than the web app */
 .ext .bs-root { --bs-gutter: 20px; --bs-card: 128px; }
-.ext .bs-head { padding: 10px var(--bs-gutter) 2px; }
-.ext .bs-bar { padding: 4px var(--bs-gutter) 10px; gap: 6px 8px; }
+.ext .bs-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px var(--bs-gutter) 10px; }
+/* header and tools bar flow as ONE wrapping flex row set so the Mine/Shared/All filter sits beside the genre menu (row 1) and the sort button
+   stays with the status tabs (row 2); two rows total, which is what leaves a whole tile row visible in the 400px popup */
+.ext .bs-head, .ext .bs-bar { display: contents; }
+.ext .bs-bar > *, .ext-strip > * { order: 3; }
+.ext .bs-head > :not(.bs-sortwrap) { order: 2; }
+.ext .bs-bar > .bs-tabs-quiet { order: 1; }
 .ext .bs-gtitle { display: none; } /* the popup is short: the shelf titles name the genre */
 .ext .bs-shelf-h { font-size: 18px; }
 .ext .bs-main { min-height: 0; padding-bottom: 32px; }
-.ext .bs-search { max-width: 260px; }
+.ext .bs-search { min-width: 150px; max-width: none; }
 .ext .bs-sortwrap:last-child .bs-trigger-label { display: none; } /* icon-only sort button keeps the bar on one row */
 .ext .bs-trigger { padding: 0 12px; }
 
 /* short or narrow popup: smaller posters so the first shelf (poster and title) fits, tighter chips so the bar wraps less */
 @media (max-height: 420px) { .ext .bs-root { --bs-card: 108px; } .ext .bs-shelf { margin-top: 6px; } .ext .bs-shelf-h { margin-bottom: 6px; } .ext .bs-row { padding-bottom: 8px; } }
-@media (max-width: 520px) { .ext-chip { padding: 0 10px; gap: 4px; } .ext-div { margin: 0 2px; } .ext .bs-search { max-width: 200px; } }
+@media (max-width: 520px) { .ext-chip { padding: 0 10px; gap: 4px; } .ext-div { margin: 0 2px; } }
 body::after { content: ''; position: fixed; inset: auto 0 0; height: 28px; pointer-events: none; z-index: 1; background: linear-gradient(transparent, #17171a); } /* content fades out at the bottom edge instead of being sliced */
 @media (max-width: 400px) { .ext-div { display: none; } }

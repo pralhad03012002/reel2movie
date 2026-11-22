@@ -4,7 +4,7 @@ import type { GenreSummary, Movie } from './types';
 import './tokens.css';
 import './GenreScreen.css';
 
-export const GenreScreen: FC<{ userName: string; movies: Movie[]; genres: GenreSummary[]; account: ReactNode; empty: ReactNode; onPick: (genre: string) => void; onShowAll: () => void }> = ({ userName, movies, genres, account, empty, onPick, onShowAll }) => {
+export const GenreScreen: FC<{ userName: string; movies: Movie[]; genres: GenreSummary[]; account: ReactNode; empty: ReactNode; filter?: ReactNode; onPick: (genre: string) => void; onShowAll: () => void }> = ({ userName, movies, genres, account, empty, filter, onPick, onShowAll }) => {
   const first = userName.trim().split(/\s+/)[0] || 'there';
   // genres arrive sorted by count desc, so genres[0] is the big tile and claims posters first
   const picks = useMemo(() => {
@@ -40,6 +40,8 @@ export const GenreScreen: FC<{ userName: string; movies: Movie[]; genres: GenreS
             {account}
           </div>
         </header>
+
+        {filter && <div className="gn-in mt-7 w-fit max-w-full" style={style('i', 1)}>{filter}</div>}
 
         {!movies.length && <div className="mt-10">{empty}</div>}
 

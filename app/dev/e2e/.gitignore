@@ -1,0 +1,4 @@
+node_modules
+shots/
+shots[0-9]*/
+run.log

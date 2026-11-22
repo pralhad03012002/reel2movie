@@ -24,12 +24,14 @@ public lists, in-app video player.
 
 ## 2. Decisions (from the interview)
 
+> Update: the pipeline is now (1) yt-dlp: title, caption, hashtags, creator comments, audio; (2) language detection, then local Whisper for English or ElevenLabs for the rest; (3) Gemini names the titles from all of it, TMDB confirms. GLiNER2 is gone.
+
 - **App:** one installable web app (PWA). On Android it appears in Instagram's share sheet. On
   desktop the same account shows the same list and opens OTT sites in the browser.
 - **Accounts/storage:** Firebase Auth (Google sign-in) + Firestore. Hosting: Firebase Hosting.
 - **Worker:** a Node program on the owner's Mac. Reels shared while it is off wait as `queued`.
-- **Extraction:** yt-dlp (audio + caption) → ElevenLabs speech-to-text → Gemini picks titles from
-  transcript + caption → TMDB confirms and enriches.
+- **Extraction:** yt-dlp (audio + caption) → language check → local Whisper (English) or ElevenLabs (other) → Gemini picks titles from
+  the labelled text → TMDB confirms and enriches.
 - **Region:** India by default, changeable per user.
 - **OTT buttons:** one per service, opening that service's search for the title.
 - **Features:** watched / want-to-watch, "my services" filter, source reel link, poster + rating +
@@ -42,7 +44,7 @@ phone/desktop PWA ──write──▶ Firestore users/{uid}/processingPosts/{id
                                         │ collectionGroup listener
                                         ▼
                               worker on Mac (firebase-admin)
-        yt-dlp ─▶ ElevenLabs STT ─▶ Gemini ─▶ TMDB search + details/providers/videos
+        yt-dlp ─▶ language check ─▶ Whisper/ElevenLabs ─▶ Gemini ─▶ TMDB search + details/providers/videos
                                         │
                                         ▼
 PWA ◀──live snapshot── Firestore users/{uid}/movies/{movie|tv}_{tmdbId}
@@ -100,7 +102,7 @@ Node ≥ 22, ESM, only dependency `firebase-admin`. Built-in `fetch`, `node --en
   2. `download` — `execFile` (no shell) yt-dlp with `--` before the URL, `-f ba/w` (audio-only, else the
      smallest pre-merged file), max filesize and timeout, into a temp dir that is always removed.
      Returns the audio bytes (a Blob) + filename, caption (title + `description`) and `creatorHandle`.
-  3. `transcribe` — ElevenLabs speech-to-text. Empty/failed transcript is not fatal if a caption exists.
+  3. `speechToText` — language check, then local Whisper (English) or `transcribe` (ElevenLabs). Empty/failed transcript is not fatal if a caption exists.
   4. `extractTitles` — Gemini, JSON-schema output `[{title, year|null, mediaType, evidence}]`.
      Prompt: list only films/series the reel actually recommends or names; no guesses. The caption
      and transcript are untrusted data, fenced as such in the prompt.

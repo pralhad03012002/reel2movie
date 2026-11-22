@@ -34,7 +34,7 @@ const mk = (i) => ({
   watched: i % 6 === 5,
 });
 const MOVIES = TITLES.map((_, i) => mk(i));
-const SETTINGS = { region: 'IN', services: ['Netflix', 'JioHotstar'], localStt: false };
+const SETTINGS = { region: 'IN', services: ['Netflix', 'JioHotstar'] };
 const onNetflix = (m) => m.providers.some((p) => /netflix/i.test(p.name));
 const NF_UNWATCHED = MOVIES.filter((m) => onNetflix(m) && !m.watched).length;
 const ALL_UNWATCHED = MOVIES.filter((m) => !m.watched).length;
