@@ -197,3 +197,10 @@ test('moviesOf: a poisoned shared pick is skipped, never throws, own and good sh
   const c: Cache = { uid: 'u', raws: [own(1)], shared: [bad, worse, sraw('shared_b_movie_2', 2)], settings, at: 0 };
   assert.deepEqual(moviesOf(c).map((m) => m.id), ['movie_1', 'shared_b_movie_9', 'shared_b_movie_2']); // bad is sanitised (empty fields), worse is skipped
 });
+
+test('moviesOf: a malformed own doc never throws (junk is dropped), a doc without tmdbId is skipped, and a manual add carries its createdAt', () => {
+  const good = { id: 'movie_1', data: { tmdbId: 1, mediaType: 'movie', title: 'G', sources: [], createdAt: '2026-05-01T00:00:00.000Z' } };
+  const bad = { id: 'movie_2', data: { tmdbId: 2, mediaType: 'movie', title: 'B', providers: { IN: { stream: 'x' } } } };
+  const c: Cache = { uid: 'u', raws: [good as any, bad as any, { id: 'x', data: {} } as any], settings, at: 0 };
+  assert.deepEqual(moviesOf(c).map((m) => [m.id, m.addedAt]), [['movie_1', '2026-05-01T00:00:00.000Z'], ['movie_2', undefined]]);
+});

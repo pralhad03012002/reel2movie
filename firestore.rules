@@ -63,6 +63,15 @@ service cloud.firestore {
         && (!('services' in request.resource.data)
             || (request.resource.data.services is list && request.resource.data.services.size() <= 100));
 
+      // Shape checks shared by manual adds (movies) and received picks (shared).
+      function movieStr(m, k, n) { return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= n); }
+      function movieNum(m, k) { return !(k in m) || m[k] == null || m[k] is number; }
+      // Rules cannot loop, so list items are not checked, only the count. ponytail: providers values, cast elements, genres elements and the tmdbId range are bounded only by the 1 MB doc limit.
+      // Images (poster, backdrop) only from TMDB's host: any other host would be a tracking pixel for the sender. A trailer URL is never loaded as an image
+      // (only its ?v= key is parsed), so it may be any https URL.
+      function movieUrl(m, k, re) { return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= 500 && m[k].matches(re)); }
+      function movieList(m, k) { return !(k in m) || m[k] == null || (m[k] is list && m[k].size() <= 100); }
+
       match /processingPosts/{postId} {
         allow read, delete: if isOwner();
         allow create: if isOwner()
@@ -82,7 +91,28 @@ service cloud.firestore {
         allow update: if isOwner()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['watched'])
           && request.resource.data.watched is bool;
-        // no client create
+        // Manual add of a TMDB title (the app's toRawMovie + sources/watched/timestamps). Not a reel pick: no sources, never watched.
+        // An existing doc is an update, not a create, so this can never overwrite a reel-made doc. Same list/map ceilings as the shared rule.
+        function validRaw(m) {
+          return m.keys().hasOnly(['tmdbId', 'mediaType', 'title', 'year', 'overview', 'posterUrl', 'backdropUrl', 'rating', 'genres',
+                                   'trailerUrl', 'tagline', 'runtimeMin', 'seasons', 'director', 'cast', 'providers', 'sources', 'watched', 'createdAt', 'updatedAt'])
+            && m.keys().hasAll(['tmdbId', 'mediaType', 'title', 'sources', 'watched', 'createdAt', 'updatedAt'])
+            && m.tmdbId is int && m.tmdbId > 0
+            && m.mediaType in ['movie', 'tv']
+            && movieId.matches('^(movie|tv)_[0-9]{1,9}$')
+            && movieId == m.mediaType + '_' + string(m.tmdbId)
+            && m.title is string && m.title.size() <= 300
+            && movieStr(m, 'overview', 3000) && movieStr(m, 'tagline', 500) && movieStr(m, 'director', 200)
+            && movieUrl(m, 'posterUrl', '^https://image\\.tmdb\\.org/.*') && movieUrl(m, 'backdropUrl', '^https://image\\.tmdb\\.org/.*') && movieUrl(m, 'trailerUrl', '^https://.*')
+            && movieNum(m, 'year') && movieNum(m, 'rating') && movieNum(m, 'runtimeMin') && movieNum(m, 'seasons')
+            && movieList(m, 'genres') && movieList(m, 'cast')
+            && (!('providers' in m) || m.providers == null || (m.providers is map && m.providers.size() <= 250))
+            && m.sources == []
+            && m.watched == false
+            && m.createdAt == request.time
+            && m.updatedAt == request.time;
+        }
+        allow create: if isOwner() && validRaw(request.resource.data);
       }
 
       // ---- Friends and sharing (see docs/superpowers/specs/2026-11-21-friends-sharing-design.md) ----
@@ -127,13 +157,6 @@ service cloud.firestore {
 
       // Received picks. Doc id = {fromUid}_{mediaType}_{tmdbId}: resending is a create on an existing doc, which is refused (no sender update).
       match /shared/{sharedId} {
-        function movieStr(m, k, n) { return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= n); }
-        function movieNum(m, k) { return !(k in m) || m[k] == null || m[k] is number; }
-        // Rules cannot loop, so list items are not checked, only the count. ponytail: providers values, cast elements, genres elements and the tmdbId range are bounded only by the 1 MB doc limit.
-        // Images (poster, backdrop) only from TMDB's host: any other host would be a tracking pixel for the sender. A trailer URL is never loaded as an image
-        // (only its ?v= key is parsed), so it may be any https URL.
-        function movieUrl(m, k, re) { return !(k in m) || m[k] == null || (m[k] is string && m[k].size() <= 500 && m[k].matches(re)); }
-        function movieList(m, k) { return !(k in m) || m[k] == null || (m[k] is list && m[k].size() <= 100); }
         function validMovie(m) {
           return m is map
             && m.keys().hasOnly(['tmdbId', 'mediaType', 'title', 'year', 'overview', 'posterUrl', 'backdropUrl', 'rating', 'genres',

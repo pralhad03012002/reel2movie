@@ -46,6 +46,7 @@ export function toMovie(raw: Raw, id: string, region: string): Movie {
     providers,
     recommendations: [...byCreator.values()],
     watched: !!raw.watched,
+    addedAt: !raw.sources?.length && created ? fallbackAt : undefined, // a manual add has no recommendation date: its createdAt stands in
   };
 }
 
@@ -87,6 +88,15 @@ export const sharedMovie = (raw: Raw, id: string, region: string): Movie | null 
   } catch {
     return null;
   }
+};
+
+// An own doc as a Movie, or null when it is malformed (rules bound only top-level shapes): one bad doc is skipped, not the whole list.
+// Same sanitising as a friend's pick; sources/watched/createdAt are kept from the doc.
+export const ownMovie = (raw: Raw, id: string, region: string): Movie | null => {
+  try {
+    const clean = cleanMovie(raw, region);
+    return clean ? toMovie({ ...raw, ...clean }, id, region) : null;
+  } catch { return null; }
 };
 
 export const present = <T>(x: T | null): x is T => x !== null;

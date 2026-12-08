@@ -55,6 +55,24 @@ Audio longer than 3 minutes is rejected on the local path.
 Instagram only shows the ~12 top comments to a logged-out visitor, so the creator's own comment is often not among them.
 To let yt-dlp see more, export your Instagram cookies to a Netscape `cookies.txt` and set `IG_COOKIES_FILE` in `.env` (use a spare account: heavy use can get one flagged).
 
+Search and people photos use TMDB through a small Cloudflare Worker in `proxy/`, so the TMDB key never reaches the browser. The Worker checks the visitor's
+Firebase sign-in token, allows only the handful of TMDB calls the app makes, and adds the key itself. One-time setup (you run these; paste the key only at the prompt):
+
+```
+cd proxy && npm install
+npx wrangler login
+npx wrangler secret put TMDB_KEY     # paste your TMDB "API Read Access Token" (starts eyJ) at the prompt
+npx wrangler deploy                  # prints https://reelpicks-tmdb-proxy.<you>.workers.dev
+```
+
+Prefer the v4 read token (starts `eyJ`): the Worker then sends it in a header, so it never appears in the upstream URL (a v3 key works but goes in the query string).
+The Worker also limits each signed-in user to 120 requests a minute (`[[ratelimits]]` in `wrangler.toml`; needs a Wrangler with ratelimits support, the installed 4.166.0 has it; change `namespace_id` if it clashes in your account).
+
+Put that URL in `app/.env.local` as `VITE_TMDB_PROXY=https://....workers.dev`. `app/.env.local` currently points at `http://localhost:8787` for dev: switch it to the deployed URL before a production build. Then rebuild and deploy (step 4: rules first, then hosting).
+Without `VITE_TMDB_PROXY` the Search "All" tab and people photos say they are not available in this build; everything else works.
+Local dev: `proxy/.dev.vars` (git-ignored) with `TMDB_KEY=...`, `DEV=1`, `DEV_SKIP_AUTH=1`, then `npx wrangler dev --local --port 8787` in `proxy/` and `VITE_TMDB_PROXY=http://localhost:8787`.
+Never put `DEV_SKIP_AUTH` in `wrangler.toml` or set it as a deployed secret. Tests: `cd proxy && npm test`.
+
 ### 4. Deploy the web app, security rules and index
 
 From the project root, replacing `YOUR_PROJECT_ID`:
@@ -63,10 +81,17 @@ From the project root, replacing `YOUR_PROJECT_ID`:
 npm --prefix app install
 npm --prefix app run build
 npx firebase-tools login
-npx firebase-tools deploy --project YOUR_PROJECT_ID
+npx firebase-tools deploy --only firestore:rules --project YOUR_PROJECT_ID   # rules first: otherwise Add fails with a permission error until they are live
+npx firebase-tools deploy --only hosting,firestore:indexes --project YOUR_PROJECT_ID
 ```
 
 It prints the app's address, `https://YOUR_PROJECT_ID.web.app`.
+
+## Search, creators and people
+
+- **Search** (header button or `/`): your picks by title, creator, cast and more; the **All** tab also searches TMDB, where **Add** saves a title to your picks as "Added by you" (no creator) and **Share** sends it to a friend.
+- **Creators:** tap a creator on the home screen or use the creator filter in Browse to see only the picks they recommended.
+- **People:** tap a cast name in a title's details to open a person page with their filmography and which of their titles you already have.
 
 ## Daily use
 

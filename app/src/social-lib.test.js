@@ -69,6 +69,15 @@ test('shareOps: whitelist copy, providers whole, private fields absent, id via s
   assert.ok(!JSON.stringify(op).includes('email'));
 });
 
+test('shareOps: over-long text is cut to the rule caps', () => {
+  const [op] = shareOps({ uid: 'a', username: 'amy' }, 'b', [{ tmdbId: 1, mediaType: 'movie', title: 'T'.repeat(400), overview: 'o'.repeat(5000), tagline: 't'.repeat(600), director: 'd'.repeat(300) }], NOW);
+  assert.deepEqual([op.data.movie.title.length, op.data.movie.overview.length, op.data.movie.tagline.length, op.data.movie.director.length], [300, 3000, 500, 200]);
+});
+
+test('latestAt: a manual add counts its addedAt', () => {
+  assert.equal(latestAt({ recommendations: [], addedAt: '2026-04-01T00:00:00Z' }), Date.parse('2026-04-01T00:00:00Z'));
+});
+
 test('mergeMovies: drops an owned shared duplicate, keeps the rest and the order', () => {
   const m = (id, mediaType, tmdbId) => ({ id, mediaType, tmdbId });
   const own = [m('x', 'movie', 1), m('y', 'tv', 2)];

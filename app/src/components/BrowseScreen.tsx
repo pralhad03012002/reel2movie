@@ -8,15 +8,17 @@ import {
 } from './catalog';
 import { sharedLabel } from '../social-lib.js';
 import { hue, initials } from './avatar';
+import { ProfileHeader } from './ProfileHeader';
 import { SOURCE_EMPTY } from './SourceFilter';
 import './Browse.css';
+import './Creators.css';
 
 const EASE = [0.23, 1, 0.32, 1] as const;
 type Status = 'unwatched' | 'watched';
 const TOP_PICKS = 20;
 
 /* ---------- small helpers ---------- */
-const Hl: FC<{ text: string; tokens: string[] }> = ({ text, tokens }) => {
+export const Hl: FC<{ text: string; tokens: string[] }> = ({ text, tokens }) => {
   const ranges = tokens.length ? highlightRanges(text, tokens) : [];
   if (!ranges.length) return <>{text}</>;
   const out: ReactNode[] = [];
@@ -34,6 +36,7 @@ const Hl: FC<{ text: string; tokens: string[] }> = ({ text, tokens }) => {
 const Creators: FC<{ movie: Movie }> = ({ movie }) => {
   if (movie.shared) return <span className="bs-creators"><span className="bs-shared">Shared</span><span className="bs-from">@{movie.shared.fromUsername}</span></span>;
   const n = movie.recommendations.length;
+  if (!n) return <span className="bs-creators"><span className="bs-shared so-mine">Added by you</span></span>; // a manual add has no creators
   return (
     <span className="bs-creators">
       <span className="bs-stack" aria-hidden>
@@ -181,7 +184,7 @@ const GenreMenu: FC<{ items: TabItem[]; value: string; onChange: (id: string) =>
   );
 };
 
-const SortMenu: FC<{ sort: SortKey; setSort: (s: SortKey) => void; filters: Filters; setFilters: (f: Filters) => void; hasServices: boolean }> = ({ sort, setSort, filters, setFilters, hasServices }) => {
+const SortMenu: FC<{ sort: SortKey; setSort: (s: SortKey) => void; filters: Filters; setFilters: (f: Filters) => void; hasServices: boolean; creators: { handle: string; count: number }[] }> = ({ sort, setSort, filters, setFilters, hasServices, creators }) => {
   const { open, setOpen, wrap, trigger, pop, onBlur } = usePopover();
   const reduce = useReducedMotion();
   const n = activeFilterCount(filters);
@@ -227,6 +230,15 @@ const SortMenu: FC<{ sort: SortKey; setSort: (s: SortKey) => void; filters: Filt
                 ))}
               </div>
             </fieldset>
+            {creators.length > 0 && (
+              <fieldset>
+                <legend>Creator</legend>
+                <select className="bs-select" aria-label="Creator" value={filters.creator} onChange={(e) => setFilters({ ...filters, creator: e.target.value })}>
+                  <option value="">Any creator</option>
+                  {creators.map((c) => <option key={c.handle} value={c.handle}>{c.handle} ({c.count})</option>)}
+                </select>
+              </fieldset>
+            )}
             {hasServices && (
               <fieldset>
                 <legend>Streaming on</legend>
@@ -280,7 +292,7 @@ const MovieCard = memo(function MovieCard({ movie, index, onOpen, onToggle, toke
         className="bs-card"
         onClick={() => (selecting ? onSelect?.(movie.id) : onOpen(movie))}
         aria-pressed={selecting ? !!picked : undefined}
-        aria-label={`${movie.title}, ${movie.year}. Rated ${movie.rating.toFixed(1)}. ${movie.shared ? sharedLabel(movie) : `Recommended by ${n} ${n === 1 ? 'creator' : 'creators'}`}`}
+        aria-label={`${movie.title}${movie.year ? `, ${movie.year}` : ''}.${movie.rating ? ` Rated ${movie.rating.toFixed(1)}.` : ''} ${movie.shared ? sharedLabel(movie) : (n ? `Recommended by ${n} ${n === 1 ? 'creator' : 'creators'}` : 'Added by you')}`}
       >
         <span className="bs-lift">
           <span className="bs-poster" style={{ borderRadius: 10 }}>
@@ -290,7 +302,7 @@ const MovieCard = memo(function MovieCard({ movie, index, onOpen, onToggle, toke
           </span>
         </span>
         <span className="bs-title"><Hl text={movie.title} tokens={tokens} /></span>
-        <span className="bs-sub">{movie.year} · <Star size={11} fill="currentColor" aria-hidden /> {movie.rating.toFixed(1)}</span>
+        <span className="bs-sub">{[movie.year || null, movie.rating ? <span key="r"><Star size={11} fill="currentColor" aria-hidden /> {movie.rating.toFixed(1)}</span> : null].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]))}</span>
         <Creators movie={movie} />
         {match && match.label !== 'Title' && (
           <span className="bs-match">
@@ -346,21 +358,29 @@ interface BrowseProps {
   onOpen: (m: Movie) => void; onBack: () => void; onToggleWatched: (id: string) => void;
   backIcon?: 'back' | 'close'; // 'close' (extension): an X after the account slot instead of the back chevron
   strip?: ReactNode | ((genre: string) => ReactNode); // optional extra controls in the tabs bar, before the sort menu (extension: the "On this site" chips; app: the Mine/Shared/All filter, which needs the current genre for its counts)
+  creators?: { handle: string; count: number; latest: string; profileUrl: string | null }[]; // app only: your creators (any source); no list = no creator control (extension)
+  initialCreator?: string; // app only: open with this creator ("@handle") selected
   source?: Source; onSource?: (s: Source) => void; // app only: which source `movies` was narrowed to, for the empty state
+  onOpenSearch?: () => void; // app only: the header Search button opens the search overlay, so the inline box (and its `/` key) is not rendered. No prop (extension): the inline box stays.
   selecting?: boolean; selected?: Set<string>; onSelect?: (id: string) => void; onVisible?: (ids: string[]) => void; // app only: share mode (tiles tick instead of opening; onVisible reports the ids on screen)
 }
-export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, myServices, account, onOpen, onBack, onToggleWatched, backIcon = 'back', strip, source = 'all', onSource, selecting, selected, onSelect, onVisible }) => {
+export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, myServices, account, onOpen, onBack, onToggleWatched, backIcon = 'back', strip, source = 'all', onSource, creators = [], initialCreator = '', onOpenSearch, selecting, selected, onSelect, onVisible }) => {
   const [genre, setGenre] = useState(initialGenre);
   const [status, setStatus] = useState<Status>('unwatched');
   const [sort, setSort] = useState<SortKey>('popular');
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [filters, setFilters] = useState<Filters>({ ...NO_FILTERS, creator: initialCreator });
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
+
+  const cr = filters.creator ? creators.find((c) => c.handle === filters.creator) : undefined;
+  const gtitle = useRef<HTMLHeadingElement>(null);
+  const clearCreator = () => { setFilters((f) => ({ ...f, creator: '' })); requestAnimationFrame(() => gtitle.current?.focus()); }; // the clicked button unmounts: keep the user's place
 
   const tokens = useMemo(() => queryTokens(query), [query]);
   const searching = tokens.length > 0;
 
   useEffect(() => {
+    if (onOpenSearch) return;
     const k = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable && !e.metaKey && !e.ctrlKey) {
@@ -370,7 +390,7 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, []);
+  }, [onOpenSearch]);
 
   const w = status === 'watched';
   const filtered = useMemo(() => filterMovies(movies, filters, myServices), [movies, filters, myServices]);
@@ -414,6 +434,7 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
     if (searching) {
       return { h: `No match for “${query.trim()}”`, p: `Nothing in either tab matches. Try a title, an actor, a director, a year or a creator’s handle.${activeFilterCount(filters) ? ' Filters are narrowing the search too.' : ''}`, act: 'Clear search', go: () => setQuery('') };
     }
+    if (filters.creator && !inG.length) return { h: 'No picks here', p: `Nothing from ${filters.creator} matches the current source, genre or filters.`, act: 'Clear creator', go: clearCreator };
     if (source !== 'all' && !movies.some((m) => inGenre(m, genre))) return { ...SOURCE_EMPTY[source], act: 'Show all', go: () => onSource?.('all') };
     if (rawPool > 0) return { h: 'No films match these filters', p: 'Loosen the rating or recency filter to see more.', act: 'Clear filters', go: clearFilters };
     const where = genre === ALL_GENRES ? '' : ` in ${genre}`;
@@ -433,7 +454,7 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
             items={[ALL_GENRES, ...genres.map((g) => g.name)].map((g) => ({ id: g, label: g, count: genreCounts.get(g) ?? 0 }))}
           />
           <span className="bs-word rp-display">Reel<em>Picks</em></span>
-          <label className="bs-search">
+          {!onOpenSearch && <label className="bs-search">
             <Search size={16} aria-hidden />
             <input
               ref={input}
@@ -447,12 +468,12 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
               spellCheck={false}
             />
             {query ? <button type="button" className="bs-x" aria-label="Clear search" onClick={() => { setQuery(''); input.current?.focus(); }}><X size={14} aria-hidden /></button> : <kbd aria-hidden>/</kbd>}
-          </label>
+          </label>}
           {account}
           {backIcon === 'close' && <button type="button" className="bs-back bs-close" onClick={onBack} aria-label="Close"><X size={20} aria-hidden /></button>}
         </header>
         <div className="bs-bar">
-          <h1 className="bs-gtitle rp-display" data-muted={searching || undefined}>{genre}</h1>
+          {!filters.creator && <h1 ref={gtitle} tabIndex={-1} className="bs-gtitle rp-display" data-muted={searching || undefined}>{genre}</h1>}
           <Tabs
             variant="pill"
             label="Watch status"
@@ -462,11 +483,20 @@ export const BrowseScreen: FC<BrowseProps> = ({ movies, genres, initialGenre, my
             items={[{ id: 'unwatched', label: 'Unwatched', count: counts.unwatched }, { id: 'watched', label: 'Watched', count: counts.watched }]}
           />
           {typeof strip === 'function' ? strip(searching ? ALL_GENRES : genre) : strip}
-          <SortMenu sort={sort} setSort={setSort} filters={filters} setFilters={setFilters} hasServices={myServices.length > 0} />
+          <SortMenu sort={sort} setSort={setSort} filters={filters} setFilters={setFilters} hasServices={myServices.length > 0} creators={creators} />
         </div>
       </div>
 
       <main className="bs-main">
+        {filters.creator && (
+          <ProfileHeader
+            name={filters.creator.replace(/^@/, '')} title={filters.creator}
+            subtitle={cr?.latest ? `Latest pick recommended ${new Date(cr.latest).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : 'Their picks are not in this view'}
+            stats={[`${inG.length} ${inG.length === 1 ? 'pick' : 'picks'}`, `${inG.filter((m) => !m.watched).length} to watch`]}
+            action={cr?.profileUrl ? { href: cr.profileUrl, label: `Open on ${new URL(cr.profileUrl).hostname.replace(/^www\./, '')}` } : undefined}
+            onClear={clearCreator} clearLabel="Clear creator"
+          />
+        )}
         {searching && (
           <p className="bs-note" role="status">
             Searching all genres and both tabs · {hits.length} {hits.length === 1 ? 'result' : 'results'}

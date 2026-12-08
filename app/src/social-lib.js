@@ -70,9 +70,13 @@ export const tally = (ids, docs, denied) => {
 const SHARE_FIELDS = ['tmdbId', 'mediaType', 'title', 'year', 'overview', 'posterUrl', 'backdropUrl', 'rating', 'genres',
   'trailerUrl', 'tagline', 'runtimeMin', 'seasons', 'director', 'cast', 'providers'];
 
-/** @returns {Op[]} */
 // One set per movie, into the friend's inbox. Callers write them one by one (not as one batch): see sendPicks.
-export const shareOps = (me, toUid, raws, now) => raws.map((raw) => ({
+// The rules cap these strings (same numbers as addMovie); a longer TMDB overview is cut, not refused.
+const cap = (v, n) => (typeof v === 'string' ? v.slice(0, n) : v); // null/missing stay as they are: the rules want the key present
+export const capText = (raw) => ({ ...raw, title: cap(raw.title, 300), overview: cap(raw.overview, 3000), tagline: cap(raw.tagline, 500), director: cap(raw.director, 200) });
+
+/** @returns {Op[]} */
+export const shareOps = (me, toUid, rawIn, now) => rawIn.map(capText).map((raw) => ({
   op: 'set',
   path: `users/${toUid}/shared/${shareKey(me.uid, raw.mediaType, raw.tmdbId)}`,
   data: {
@@ -104,8 +108,8 @@ export const bySource = (movies, source) => source === 'all' ? movies : movies.f
 export const sharedLabel = (m) => m.shared ? `Shared · @${m.shared.fromUsername}` : '';
 
 // Newest recommendation date (ms). A received pick counts its share date as its one recommendation.
-/** @param {{ recommendations: { at: string }[], shared?: { at: string } }} m */
-export const latestAt = (m) => Math.max(0, Date.parse(m.shared?.at ?? '') || 0, ...m.recommendations.map((r) => Date.parse(r.at) || 0));
+/** @param {{ recommendations: { at: string }[], shared?: { at: string }, addedAt?: string }} m */
+export const latestAt = (m) => Math.max(0, Date.parse(m.shared?.at ?? '') || 0, Date.parse(m.addedAt ?? '') || 0, ...m.recommendations.map((r) => Date.parse(r.at) || 0));
 
 // How many recommendations a pick has, for "Most recommended": a received pick counts as one.
 /** @param {{ recommendations: unknown[], shared?: object }} m @returns {number} */

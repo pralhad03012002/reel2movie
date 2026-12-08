@@ -1,0 +1,69 @@
+/* Search overlay: one modal <dialog> (full-screen on phones, a large centred layer on desktop). Reuses the Sheet/tab/tile styles (Share.css, Browse.css). */
+.so { padding: 0; border: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: var(--rp-surface); color: var(--rp-text); outline: none; }
+.so[open] { display: flex; flex-direction: column; animation: so-fade 180ms var(--rp-ease); } /* opacity only: a transform would trap the position:fixed details overlay inside */
+.so::backdrop { background: var(--rp-scrim); }
+@media (min-width: 760px) { .so { width: min(1100px, 94vw); height: 88vh; margin: auto; border: 1px solid var(--rp-line-strong); border-radius: 20px; box-shadow: 0 24px 60px -10px var(--rp-shadow); overflow: hidden; } }
+body:has(dialog.so[open]) { overflow: hidden; }
+@keyframes so-fade { from { opacity: 0; } }
+
+.so-head { display: flex; align-items: center; gap: 6px; padding: calc(10px + env(safe-area-inset-top)) 10px 8px 16px; }
+@media (min-width: 760px) { .so-head { padding: 16px 14px 10px 24px; } }
+.so-field { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; color: var(--rp-muted); }
+.so-field > svg { position: absolute; left: 16px; pointer-events: none; }
+.so-field input { width: 100%; height: 48px; padding: 0 44px 0 46px; border-radius: 14px; border: 1px solid var(--rp-line-strong); background: var(--rp-bg); color: var(--rp-text); font: inherit; font-size: 16px; transition: border-color 150ms; }
+.so-field input::placeholder { color: var(--rp-muted); opacity: 0.85; }
+.so-field input:focus { outline: none; border-color: var(--rp-accent); }
+.so-field input::-webkit-search-cancel-button { display: none; }
+.so-clear { position: absolute; right: 0; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--rp-muted); cursor: pointer; }
+.so-clear:hover { color: var(--rp-text); background: var(--rp-hover); }
+.so-tabs { padding: 0 16px 8px; border-bottom: 1px solid var(--rp-line); }
+@media (min-width: 760px) { .so-tabs { padding: 0 24px 10px; } }
+.so-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px calc(24px + env(safe-area-inset-bottom)); }
+@media (min-width: 760px) { .so-body { padding: 8px 24px 28px; } }
+.so-body .sh-sub { margin-top: 14px; color: var(--rp-muted); }
+.so-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.so-tabs button { border-color: transparent; }
+.so-tabs button[aria-selected='true'] { border-color: var(--rp-line-strong); }
+@media (max-width: 759px) { .so-tabs button { flex: 1; justify-content: center; } }
+
+/* My picks rows */
+.so-rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 4px 16px; }
+.so-row { display: flex; align-items: center; gap: 4px; border-radius: 14px; }
+.so-row:hover { background: var(--rp-hover); }
+.so-row .so-open { display: flex; gap: 14px; align-items: center; flex: 1; min-width: 0; padding: 8px; }
+.so-thumb { flex: none; width: 52px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; background: var(--rp-raised); box-shadow: 0 0 0 1px var(--rp-line); }
+.so-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.so-title { font-size: 15px; font-weight: 550; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.so-why { font-size: 12.5px; color: var(--rp-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.so-text .bs-creators { margin-top: 4px; }
+.so-mine { background: transparent; border: 1px solid var(--rp-line-strong); color: var(--rp-muted); font-weight: 500; line-height: 14px; }
+
+/* All tab tiles */
+.so-grid { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 24px 14px; transition: opacity 150ms; }
+.so-grid[data-busy] { opacity: 0.55; }
+.so-tile[data-wait] .so-open, .so-tile[data-wait] .so-acts { opacity: 0.6; cursor: progress; }
+.so-have { position: absolute; z-index: 2; top: 8px; right: 8px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--rp-text); color: var(--rp-ink); box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); }
+.so-tile[data-have] .bs-poster { box-shadow: 0 0 0 2px var(--rp-line-strong), 0 6px 14px -6px var(--rp-shadow); }
+.so-tile { min-width: 0; }
+.so-tile .so-open { padding: 0; }
+.so-noposter { display: grid; place-items: center; width: 100%; height: 100%; color: var(--rp-faint); }
+.so-acts { display: flex; gap: 6px; margin-top: 8px; }
+.so-acts .sh-small { flex: 1; min-width: 0; height: 40px; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.so-acts .so-in { justify-content: flex-start; }
+.so-ico { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--rp-line-strong); background: none; color: var(--rp-text); cursor: pointer; transition: background 150ms, transform 120ms var(--rp-ease); }
+.so-ico:hover:not(:disabled) { background: var(--rp-hover); }
+.so-ico:active:not(:disabled) { transform: scale(0.95); }
+.so-ico:disabled { opacity: 0.5; cursor: default; }
+@media (pointer: coarse) { .so-acts .sh-small, .so-ico { height: 44px; } .so-ico { width: 44px; } }
+.so-row .so-ico { border-color: transparent; color: var(--rp-muted); }
+.so-row .so-ico:hover:not(:disabled) { color: var(--rp-text); }
+
+/* loading skeleton */
+.so-skel span { display: block; aspect-ratio: 2 / 3; border-radius: 10px; background: var(--rp-raised); }
+.so-skel i { display: block; height: 10px; margin-top: 10px; width: 80%; border-radius: 5px; background: var(--rp-raised); }
+.so-skel i + i { width: 50%; margin-top: 6px; }
+.so-skel { animation: so-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes so-pulse { to { opacity: 0.45; } }
+.so .sh-empty { padding: 48px 4px; max-width: 34rem; margin: 0 auto; display: flex; flex-direction: column; align-items: center; }
+.so .sh-empty > svg { color: var(--rp-muted); margin-bottom: 12px; }
+@media (prefers-reduced-motion: reduce) { .so[open], .so-skel { animation: none; } .so-grid, .so-ico { transition: none; } }

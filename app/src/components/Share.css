@@ -11,14 +11,9 @@
 @media (pointer: coarse) { .sh-btn { min-width: 44px; height: 44px; } }
 .gn-in .sh-btn { height: 48px; min-width: 48px; }
 .sh-dot { position: absolute; top: -5px; right: -3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--rp-text); color: var(--rp-ink); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--rp-bg); }
-.bs-head .sh-actions { margin-left: 0; }
-/* phones: the search gets its own full-width row so it stays usable next to Genres, Share, Friends and the avatar */
-@media (max-width: 639px) {
-  .bs-head { flex-wrap: wrap; gap: 8px; }
-  .bs-head .sh-actions { margin-left: auto; }
-  .bs-search { order: 9; flex: 1 0 100%; max-width: none; margin-left: 0; margin-bottom: 6px; }
-  .bs-search kbd { display: none; }
-}
+.bs-head .sh-actions { margin-left: auto; }
+/* phones: the header wraps (Genres, wordmark, actions, account) instead of overflowing */
+@media (max-width: 639px) { .bs-head { flex-wrap: wrap; gap: 8px; } }
 
 /* tiles while picking: faint outline on every tile, solid on the picked ones, checkbox on top */
 .bs-root.is-selecting .bs-quick { display: none; }

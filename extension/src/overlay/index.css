@@ -71,3 +71,5 @@ html, body { margin: 0; background: #17171a; }
 @media (max-width: 520px) { .ext-chip { padding: 0 10px; gap: 4px; } .ext-div { margin: 0 2px; } }
 body::after { content: ''; position: fixed; inset: auto 0 0; height: 28px; pointer-events: none; z-index: 1; background: linear-gradient(transparent, #17171a); } /* content fades out at the bottom edge instead of being sliced */
 @media (max-width: 400px) { .ext-div { display: none; } }
+/* phones: the search takes its own full-width row (the app uses the Search overlay instead of the inline box) */
+@media (max-width: 639px) { .ext .bs-search { flex: 1 0 100%; margin: 0 0 6px; } .ext .bs-search kbd { display: none; } }

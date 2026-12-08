@@ -7,8 +7,8 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { extractUrl, isReelUrl } from './lib.js';
-import { present, sharedMovie, toMovie, type Raw } from './movie';
-import { mergeMovies, SHARED, wellFormed } from './social-lib.js';
+import { ownMovie, present, sharedMovie, type Raw } from './movie';
+import { capText, mergeMovies, SHARED, wellFormed } from './social-lib.js';
 
 if (import.meta.env.DEV) (window as unknown as { __rp: unknown }).__rp = { auth, signInWithCustomToken }; // lets a dev script sign in; absent from the build
 
@@ -45,6 +45,7 @@ export function useReelPicks() {
   const loaded = ownLoaded && sharedLoaded; // both lists in, so received picks do not pop in after an empty state
   const [message, setMessage] = useState(shareNote);
   const userDoc = useRef<DocumentReference | null>(null);
+  const adding = useRef(new Set<string>()); // ids this session already tried to add
   const fail = (e: unknown) => setMessage(e instanceof Error ? e.message : String(e));
 
   const queue = useCallback(async (url: string, source: 'paste' | 'share_target', ref = doc(collection(userDoc.current!, 'processingPosts'))) => {
@@ -98,12 +99,13 @@ export function useReelPicks() {
   }, [queue]);
 
   const movies = useMemo(() => mergeMovies(
-    raws.map((r) => toMovie(r.data, r.id, settings.region)),
+    raws.map((r) => ownMovie(r.data, r.id, settings.region)).filter(present),
     sharedRaws.map((r) => sharedMovie(r.data, `${SHARED}${r.id}`, settings.region)).filter(present),
   ), [raws, sharedRaws, settings.region]);
   // The raw movie doc behind a tile (a shared tile: the sender's movie map), for forwarding.
   const rawOf = useCallback((id: string): Raw | undefined =>
     id.startsWith(SHARED) ? sharedRaws.find((r) => `${SHARED}${r.id}` === id)?.data.movie : raws.find((r) => r.id === id)?.data, [raws, sharedRaws]);
+  const ownedIds = useMemo(() => new Set(raws.map((r) => r.id)), [raws]); // ids in movies/{id}; a shared copy does not count
   const allServices = useMemo(
     () => [...new Set([...movies.flatMap((m) => m.providers.map((p) => p.name)), ...settings.services])].sort(),
     [movies, settings.services],
@@ -113,7 +115,7 @@ export function useReelPicks() {
   const merge = (data: object) => setDoc(userDoc.current!, data, { merge: true }).catch(fail);
 
   return {
-    user, movies, rawOf, loaded, settings, allServices, message, setMessage,
+    user, movies, rawOf, ownedIds, loaded, settings, allServices, message, setMessage,
     posts: posts.filter((p) => p.status !== 'done'), // done = its movies are in the list
     signIn: () => {
       setMessage('');
@@ -129,6 +131,27 @@ export function useReelPicks() {
       setMessage('');
       void queue(url, 'paste');
       return true;
+    },
+    // Manual add of a TMDB title (raw = toRawMovie). Resolves true when written, false (with a message) if already owned.
+    // Own picks beat shared ones: a shared copy stays, the add is still allowed. ponytail: ownedIds is the snapshot, a racing second add is refused by the rules (update path) and reported.
+    addMovie: async (raw: Raw): Promise<boolean> => {
+      const id = `${raw.mediaType}_${raw.tmdbId}`;
+      const already = () => { setMessage(`${raw.title ?? 'That title'} is already in your picks`); return false; };
+      if (ownedIds.has(id) || adding.current.has(id)) return already();
+      adding.current.add(id); // a second tap before the snapshot arrives
+      // The rules cap overview/tagline; a long real TMDB overview is cut here (toRawMovie stays equal to the worker's doc).
+      const data = { ...capText(raw), sources: [], watched: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
+      try {
+        await setDoc(doc(userDoc.current!, 'movies', id), data);
+        adding.current.delete(id); // the local snapshot already lists it in ownedIds
+        setMessage('');
+        return true;
+      } catch (e) {
+        adding.current.delete(id);
+        if ((e as { code?: string }).code === 'permission-denied' && (await getDoc(doc(userDoc.current!, 'movies', id)).catch(() => null))?.exists()) return already();
+        fail(e);
+        return false;
+      }
     },
     dismissPost: (id: string) => deleteDoc(doc(userDoc.current!, 'processingPosts', id)).catch(fail),
     toggleWatched: (id: string) => {

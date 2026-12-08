@@ -1,10 +1,12 @@
 import { FC, ReactNode, useMemo } from 'react';
 import { ArrowRight } from 'lucide-react';
 import type { GenreSummary, Movie } from './types';
+import { Avatar } from './avatar';
 import './tokens.css';
+import './Creators.css';
 import './GenreScreen.css';
 
-export const GenreScreen: FC<{ userName: string; movies: Movie[]; genres: GenreSummary[]; account: ReactNode; empty: ReactNode; filter?: ReactNode; onPick: (genre: string) => void; onShowAll: () => void }> = ({ userName, movies, genres, account, empty, filter, onPick, onShowAll }) => {
+export const GenreScreen: FC<{ userName: string; movies: Movie[]; genres: GenreSummary[]; account: ReactNode; empty: ReactNode; filter?: ReactNode; creators?: { handle: string; count: number }[]; onCreator?: (handle: string) => void; onPick: (genre: string) => void; onShowAll: () => void }> = ({ userName, movies, genres, account, empty, filter, creators = [], onCreator, onPick, onShowAll }) => {
   const first = userName.trim().split(/\s+/)[0] || 'there';
   // genres arrive sorted by count desc, so genres[0] is the big tile and claims posters first
   const picks = useMemo(() => {
@@ -42,6 +44,23 @@ export const GenreScreen: FC<{ userName: string; movies: Movie[]; genres: GenreS
         </header>
 
         {filter && <div className="gn-in mt-7 w-fit max-w-full" style={style('i', 1)}>{filter}</div>}
+
+        {creators.length > 0 && (
+          <section className="cs gn-in" aria-labelledby="cs-h" style={style('i', 2)}>
+            <h2 id="cs-h" className="cs-h">Creators</h2>
+            <ul className="cs-row rp-hide-scroll">
+              {/* ponytail: first 40 only (busiest first); a searchable list if anyone saves from more */}
+              {creators.slice(0, 40).map((c) => (
+                <li key={c.handle}>
+                  <button type="button" className="cs-chip" onClick={() => onCreator?.(c.handle)}>
+                    <Avatar name={c.handle.replace(/^@/, '')} seed={c.handle} />
+                    <span><b>{c.handle}</b><small>{c.count} {c.count === 1 ? 'pick' : 'picks'}</small></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {!movies.length && <div className="mt-10">{empty}</div>}
 

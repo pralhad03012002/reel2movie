@@ -8,9 +8,9 @@ import {
   useTransform,
   type Variants,
 } from 'framer-motion';
-import { Check, ExternalLink, Play, Star, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, ExternalLink, Play, Plus, Star, Volume2, VolumeX, X } from 'lucide-react';
 import './tokens.css';
-import { REF_DATE } from './catalog';
+import { REF_DATE, norm } from './catalog';
 import { sharedLabel } from '../social-lib.js';
 import type { Movie, Provider } from './types';
 
@@ -62,7 +62,11 @@ const ago = (iso: string) => {
 
 const runtime = (m: number | null) => (m ? (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`) : null);
 
-const Avatar: FC<{ name: string; size?: number; ring?: boolean }> = ({ name, size = 28, ring }) => (
+/** A person to open: `id` and `photoUrl` when TMDB credits already gave them (else the person page finds them by name). */
+export interface PersonRef { id?: number; name: string; photoUrl?: string | null }
+export type PeopleByName = Record<string, { id: number; photoUrl: string | null }>; // keyed by norm(name)
+
+const Avatar: FC<{ name: string; size?: number; ring?: boolean; src?: string | null }> = ({ name, size = 28, ring, src }) => (
   <span
     aria-hidden
     className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold"
@@ -75,7 +79,7 @@ const Avatar: FC<{ name: string; size?: number; ring?: boolean }> = ({ name, siz
       boxShadow: ring ? '0 0 0 2px var(--rp-surface)' : 'inset 0 0 0 1px var(--rp-line)',
     }}
   >
-    {initials(name)}
+    {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full rounded-full object-cover" /> : initials(name)}
   </span>
 );
 
@@ -174,12 +178,16 @@ const HeroTrailer: FC<{ trailerKey: string; backdrop: string; title: string; liv
 // Extension: the site we are on. Its provider links go to the site's own search, in the same tab.
 export interface SiteHint { matches: (providerName: string) => boolean; searchUrl: (title: string) => string; target?: string }
 
-export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () => void; onToggleWatched: (id: string) => void; onRemove?: (id: string) => void; siteHint?: SiteHint; compact?: boolean; trailer?: 'embed' | 'link' }> = ({
+export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () => void; onToggleWatched: (id: string) => void; onRemove?: (id: string) => void; onAdd?: () => void; people?: PeopleByName; onPerson?: (p: PersonRef) => void; paused?: boolean; siteHint?: SiteHint; compact?: boolean; trailer?: 'embed' | 'link' }> = ({
   movie,
   myServices,
   onClose,
   onToggleWatched,
   onRemove,
+  onAdd, // a title that is not in your picks yet (search results): Add replaces Mark as watched
+  people, // live TMDB photos by normalised name (the stored cast has names only)
+  onPerson, // makes cast and director names open that person
+  paused, // a person page is open above: Esc and focus belong to it
   siteHint,
   compact: c, // extension popup: smaller hero, poster and title
   trailer = 'embed', // 'link': no player (YouTube refuses embeds inside extension pages), just a Watch trailer link
@@ -273,7 +281,7 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
 
   // Esc and the Tab trap live on the document so they also hold when focus has fallen to <body> or leaked out
   useEffect(() => {
-    if (!present) return;
+    if (!present || paused) return;
     const root = rootRef.current!;
     const tabbables = () => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[inert]') && el.offsetParent !== null);
     const onKey = (e: KeyboardEvent) => {
@@ -295,9 +303,13 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocusIn);
     };
-  }, [present, onClose]);
+  }, [present, onClose, paused]);
 
   const m = movie;
+  const person = (name: string): Partial<PeopleByName[string]> => people?.[norm(name)] ?? {};
+  // a button that opens the person when the host passes onPerson, plain text otherwise (extension)
+  const row = (name: string, className: string, children: ReactNode) =>
+    onPerson ? <button type="button" onClick={() => onPerson({ name, ...person(name) })} className={`${className} w-full hover:bg-white/[0.06]`}>{children}</button> : <div className={className}>{children}</div>;
   const mine = (p: Provider) => myServices.includes(p.name);
   const mineFirst = (a: Provider, b: Provider) => +mine(b) - +mine(a);
   const streams = m.providers.filter((p) => p.kind === 'stream').sort(mineFirst);
@@ -426,6 +438,11 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
                   <Play size={17} fill="currentColor" aria-hidden />
                   {primary ? 'Watch now' : 'Find where to watch'}
                 </a>
+                {onAdd ? (
+                  <button type="button" onClick={onAdd} className={`${link} border border-[var(--rp-line-strong)] hover:border-[var(--rp-muted)]`}>
+                    <Plus size={18} aria-hidden /> Add to my picks
+                  </button>
+                ) : (
                 <button
                   type="button"
                   aria-pressed={m.watched}
@@ -451,6 +468,7 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
                   </span>
                   Mark as watched
                 </button>
+                )}
                 {m.trailerKey && trailer === 'link' && (
                   <a href={`https://www.youtube.com/watch?v=${encodeURIComponent(m.trailerKey)}`} target="_blank" rel="noopener noreferrer" className={`${link} border border-[var(--rp-line-strong)] hover:border-[var(--rp-muted)]`}>
                     <ExternalLink size={16} aria-hidden /> Watch trailer
@@ -467,7 +485,7 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
                   {m.director && (
                     <Item>
                       <Label>{m.mediaType === 'tv' ? 'Created by' : 'Director'}</Label>
-                      <p className="text-[16px]">{m.director}</p>
+                      {row(m.director, '-mx-1 inline-flex min-h-11 items-center gap-3 rounded-lg px-1 text-left text-[16px]', <><Avatar name={m.director} size={40} src={person(m.director).photoUrl} />{m.director}</>)}
                     </Item>
                   )}
                   {m.cast.length > 0 && (
@@ -475,12 +493,14 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
                       <Label>Cast</Label>
                       <ul className="grid grid-cols-1 gap-x-6 gap-y-3.5 min-[480px]:grid-cols-2 lg:grid-cols-3">
                         {m.cast.slice(0, 6).map((c) => (
-                          <li key={c.name} className="flex items-center gap-3">
-                            <Avatar name={c.name} size={40} />
-                            <div className="min-w-0 leading-tight">
-                              <p className="truncate text-[14.5px] font-medium">{c.name}</p>
-                              <p className="mt-0.5 truncate text-[12.5px] text-[var(--rp-muted)]">{c.character}</p>
-                            </div>
+                          <li key={c.name}>
+                            {row(c.name, '-mx-1 flex min-h-11 items-center gap-3 rounded-lg px-1 text-left', <>
+                              <Avatar name={c.name} size={40} src={person(c.name).photoUrl} />
+                              <span className="min-w-0 leading-tight">
+                                <span className="block truncate text-[14.5px] font-medium">{c.name}</span>
+                                <span className="mt-0.5 block truncate text-[12.5px] text-[var(--rp-muted)]">{c.character}</span>
+                              </span>
+                            </>)}
                           </li>
                         ))}
                       </ul>
@@ -513,6 +533,8 @@ export const MovieOverlay: FC<{ movie: Movie; myServices: string[]; onClose: () 
 
                   {m.shared ? (
                     <SharedFrom from={m.shared.fromUsername} at={m.shared.at} />
+                  ) : n === 0 ? (
+                    onAdd ? null : <Item><p className="text-[14.5px] text-[var(--rp-muted)]">Added by you</p></Item>
                   ) : (
                     <Item>
                       <div className="mb-4 flex items-center gap-3">

@@ -1,0 +1,21 @@
+/* People chips + person page. The page reuses .so (full-screen dialog), .so-grid tiles and ProfileHeader. */
+.pr { margin-top: 4px; }
+.pr-row { list-style: none; margin: 10px -16px 0; padding: 2px 16px 6px; display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding: 0 16px; }
+@media (min-width: 760px) { .pr-row { margin: 10px -24px 0; padding: 2px 24px 6px; scroll-padding: 0 24px; } }
+.pr-row li { flex: none; scroll-snap-align: start; }
+.pr-chip { width: 92px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; border: 0; border-radius: 14px; background: none; color: var(--rp-text); font: inherit; text-align: center; cursor: pointer; transition: background 150ms, transform 120ms var(--rp-ease); }
+.pr-chip:hover { background: var(--rp-hover); }
+.pr-chip:active { transform: scale(0.97); }
+.pr-av { width: 64px; height: 64px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; box-shadow: 0 0 0 1px var(--rp-line); background: var(--rp-raised); }
+.pr-av img { width: 100%; height: 100%; object-fit: cover; }
+.pr-av .sh-av { width: 100%; height: 100%; font-size: 22px; }
+.pr-name { width: 100%; font-size: 13px; font-weight: 550; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.pr-sub { width: 100%; font-size: 11.5px; color: var(--rp-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pp-bar { padding: calc(8px + env(safe-area-inset-top)) 8px 0; }
+.pp-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 10px; border: 0; border-radius: 999px; background: none; color: var(--rp-text); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; }
+.pp-back:hover { background: var(--rp-hover); }
+.pp .ph { --bs-gutter: 0px; padding-top: 12px; padding-bottom: 12px; }
+.pp .sh-sub { margin-top: 22px; }
+.pp-none { margin: 10px 0 0; font-size: 14px; color: var(--rp-muted); }
+@media (prefers-reduced-motion: reduce) { .pr-chip { transition: none; } }

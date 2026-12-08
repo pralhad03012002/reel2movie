@@ -108,17 +108,22 @@ export function useSocial(user: User | null | undefined, rawOf: (id: string) => 
   // so a movie already shared is a permission-denied that would fail the whole batch. That one counts as notDelivered; other errors are rethrown after the rest finish.
   // ponytail: non-atomic by design; a thrown error can follow partial delivery.
   // ponytail: offline, setDoc only resolves on server ack, so this stays pending; the UI should say "queued/waiting".
-  async function sendPicks(toUid: string, ids: string[]): Promise<{ sent: number; notDelivered: number }> {
+  async function sendRaws(toUid: string, rawList: Raw[]): Promise<{ sent: number; notDelivered: number }> {
     const me = mine();
     if (!friends.some((f) => f.uid === toUid)) throw new Error('Not a friend');
-    const raws = uniqueRaws(ids.map(rawOf).filter((r): r is Raw => !!r));
+    const raws = uniqueRaws(rawList);
     const results = await Promise.allSettled(
       shareOps(me, toUid, raws, serverTimestamp()).map((o) => setDoc(doc(db, o.path), o.data)));
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
     const denied = failed.filter((r) => r.reason?.code === 'permission-denied').length;
     const other = failed.find((r) => r.reason?.code !== 'permission-denied');
     if (other) throw other.reason;
-    return tally(ids, raws.length, denied);
+    return { sent: raws.length - denied, notDelivered: denied }; // notDelivered = denied docs; sendPicks adds the ids that had no raw
+  }
+  // Picks by tile id (ids with no raw doc count as notDelivered; sent + notDelivered === distinct ids).
+  async function sendPicks(toUid: string, ids: string[]): Promise<{ sent: number; notDelivered: number }> {
+    const { sent } = await sendRaws(toUid, ids.map(rawOf).filter((r): r is Raw => !!r));
+    return tally(ids, sent, 0);
   }
 
   // Name for a uid (the outgoing list only holds uids). null when the profile is gone or unreadable.
@@ -143,5 +148,5 @@ export function useSocial(user: User | null | undefined, rawOf: (id: string) => 
     }
   }
 
-  return { profile, profileError, socialError, claimUsername, friends, incoming, outgoing, search, lookup, stateOf, addFriend, accept, decline, cancel, unfriend, sendPicks };
+  return { profile, profileError, socialError, claimUsername, friends, incoming, outgoing, search, lookup, stateOf, addFriend, accept, decline, cancel, unfriend, sendPicks, sendRaws };
 }

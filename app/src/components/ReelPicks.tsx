@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { X } from 'lucide-react';
 import './tokens.css';
 import { ALL_GENRES, type Source } from './types';
 import { buildGenres, inGenre } from './catalog';
+import { creatorsOf } from '../creators-lib.js';
 import { useReelPicks } from '../useReelPicks';
 import { bySource, toggleSelect, visiblePicks } from '../social-lib.js';
 import { SOURCE_EMPTY, SourceFilter, sourceCounts } from './SourceFilter';
 import { useSocial } from '../useSocial';
 import { LoginScreen } from './LoginScreen';
 import { UsernameGate } from './UsernameGate';
-import { HeaderActions, ShareBar } from './ShareMode';
+import { HeaderActions, ShareBar, Toast } from './ShareMode';
+import { SearchOverlay } from './SearchOverlay';
 import { FriendPicker } from './FriendPicker';
 import { FriendsPanel, type FriendsTab } from './FriendsPanel';
 import { GenreScreen } from './GenreScreen';
 import { BrowseScreen } from './BrowseScreen';
-import { MovieOverlay } from './MovieOverlay';
+import { TitleOverlay, type TitleEnv } from './titles';
+import { PersonPage } from './People';
+import type { PersonRef } from './MovieOverlay';
 import { AccountMenu, PasteForm } from './AccountMenu';
 import { ConnectExtension, connectPending } from './ConnectExtension';
 
@@ -26,16 +29,22 @@ export const ReelPicks = () => {
   const { profile, profileError, claimUsername } = social;
   const [browsing, setBrowsing] = useState(false);
   const [genre, setGenre] = useState(ALL_GENRES);
+  const [creator, setCreator] = useState(''); // "@handle" tapped on the genre home; Browse opens with it selected
   const [connecting, setConnecting] = useState(connectPending);
   const prevUser = useRef(rp.user);
   useEffect(() => { if (prevUser.current && !rp.user) setConnecting(false); prevUser.current = rp.user; }, [rp.user]); // signed out: drop a pending connect
+  const [searching, setSearching] = useState(false); // the Search overlay
   const [openId, setOpenId] = useState<string | null>(null);
   const open = rp.movies.find((m) => m.id === openId) ?? null;
+  const [person, setPerson] = useState<PersonRef | null>(null); // a person page opened from a cast name in the details overlay (own modal layer)
+  const openSearch = () => { setOpenId(null); setSearching(true); };
+  const closeSearch = useCallback(() => { setSearching(false); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-search]')?.focus()); }, []); // back to the Search button
   const closeConnect = useCallback(() => setConnecting(false), []);
   const [source, setSource] = useState<Source>('all'); // applied before genres, search, tabs and shelves
   const all = rp.movies;
   const movies = bySource(all, source);
   const genres = buildGenres(movies);
+  const creators = useMemo(() => creatorsOf(all), [all]); // your own picks, any source (shared picks carry no creator)
   const filter = (counts: Record<Source, number>) => <SourceFilter value={source} onChange={setSource} counts={counts} />;
   // Browse counts follow the current genre (ignoring the source), like its Unwatched/Watched counts; the genre home counts everything.
   const browseFilter = (g: string) => filter(sourceCounts(all.filter((m) => inGenre(m, g))));
@@ -58,7 +67,7 @@ export const ReelPicks = () => {
   const cancelShare = () => { setSelecting(false); setSelected(new Set()); setPicker(false); };
   const unavailable = profileError ? 'Friends are unavailable right now. Check your connection and try again.' : !profile ? 'Friends are unavailable until you have a username.' : undefined;
 
-  const go = (g?: string) => { if (g) setGenre(g); setBrowsing(!!g); if (!g) cancelShare(); };
+  const go = (g?: string, c = '') => { if (g) setGenre(g); setCreator(c); setBrowsing(!!g); if (!g) cancelShare(); };
   const onShare = () => {
     setOpenId(null);
     if (selecting) return cancelShare();
@@ -76,12 +85,12 @@ export const ReelPicks = () => {
       : `Sent ${r.sent} ${r.sent === 1 ? 'pick' : 'picks'} to @${f.username}${r.notDelivered ? `. ${r.notDelivered} not delivered (already sent, or no longer friends)` : ''}`);
   };
   useEffect(() => { // Esc leaves share mode (a sheet or the search box handles its own Esc first)
-    if (!selecting || picker || panel) return;
+    if (!selecting || picker || panel || searching) return;
     // not when something else already took the Esc: a focused input, an open genre/sort/account menu (aria-expanded), a handled event
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName) && !document.querySelector('[aria-expanded="true"]')) cancelShare(); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [selecting, picker, panel]);
+  }, [selecting, picker, panel, searching]);
   const fade = {
     initial: { opacity: 0, y: reduce ? 0 : 10 },
     animate: { opacity: 1, y: 0 },
@@ -90,7 +99,7 @@ export const ReelPicks = () => {
   };
 
   const account = rp.user && (<>
-    <HeaderActions selecting={selecting} pending={social.incoming.length} onShare={onShare} onFriends={() => setPanel('find')} />
+    <HeaderActions selecting={selecting} pending={social.incoming.length} onSearch={openSearch} onShare={onShare} onFriends={() => setPanel('find')} />
     <AccountMenu
       name={rp.user.displayName ?? ''} email={rp.user.email ?? ''} settings={rp.settings} services={rp.allServices} posts={rp.posts}
       onAdd={rp.addReel} onDismiss={rp.dismissPost} onRegion={rp.setRegion} onService={rp.setService} onSignOut={rp.signOut}
@@ -114,7 +123,19 @@ export const ReelPicks = () => {
 
   const screen = rp.user === undefined || (rp.user && (!rp.loaded || (profile === undefined && !profileError))) ? 'wait' : !rp.user ? 'login' : profile === null ? 'username' : browsing ? 'browse' : 'genres';
 
-  useEffect(() => { if (screen !== 'browse' && selecting) cancelShare(); if (!rp.user) { setPanel(null); setPicker(false); } }, [screen, rp.user]); // eslint-disable-line react-hooks/exhaustive-deps -- leaving the view clears the picks
+  useEffect(() => { if (screen !== 'browse' && selecting) cancelShare(); if (!rp.user) { setPanel(null); setPicker(false); setSearching(false); setPerson(null); setOpenId(null); setSource('all'); go(); } }, [screen, rp.user]); // eslint-disable-line react-hooks/exhaustive-deps -- leaving the view clears the picks
+
+  useEffect(() => { // `/` opens Search from the genre home and Browse (not while typing, or under another layer)
+    if (screen !== 'genres' && screen !== 'browse') return;
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable || searching || picker || panel || connecting || openId || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      openSearch();
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [screen, searching, picker, panel, connecting, openId]); // eslint-disable-line react-hooks/exhaustive-deps -- openSearch only calls setters
 
   return (
     <div className="rp relative min-h-screen w-full overflow-x-hidden">
@@ -132,7 +153,7 @@ export const ReelPicks = () => {
         {screen === 'genres' && (
           <motion.div key="genres" {...fade}>
             <GenreScreen
-              userName={rp.user?.displayName ?? ''} movies={movies} genres={genres} account={account} empty={empty} filter={all.length > 0 && filter(sourceCounts(all))}
+              userName={rp.user?.displayName ?? ''} movies={movies} genres={genres} account={account} empty={empty} filter={all.length > 0 && filter(sourceCounts(all))} creators={source === 'shared' ? [] : creators} onCreator={(h) => go(ALL_GENRES, h)}
               onPick={(g) => go(g)} onShowAll={() => go(ALL_GENRES)}
             />
           </motion.div>
@@ -140,7 +161,7 @@ export const ReelPicks = () => {
         {screen === 'browse' && (
           <motion.div key="browse" {...fade}>
             <BrowseScreen
-              movies={movies} genres={genres} initialGenre={genre} strip={browseFilter} source={source} onSource={setSource} myServices={rp.settings.services} account={account}
+              movies={movies} genres={genres} initialGenre={genre} creators={creators} initialCreator={creator} onOpenSearch={openSearch} strip={browseFilter} source={source} onSource={setSource} myServices={rp.settings.services} account={account}
               onOpen={(m) => setOpenId(m.id)} selecting={selecting} selected={selected} onSelect={toggle} onVisible={onVisible} onBack={() => go()} onToggleWatched={rp.toggleWatched}
             />
           </motion.div>
@@ -148,18 +169,30 @@ export const ReelPicks = () => {
       </AnimatePresence>
       <AnimatePresence>
         {open && !selecting && (
-          <MovieOverlay key={open.id} movie={open} myServices={rp.settings.services} onClose={() => setOpenId(null)} onToggleWatched={rp.toggleWatched} onRemove={rp.removeMovie} />
+          <TitleOverlay key={open.id} movie={open} myServices={rp.settings.services} onClose={() => setOpenId(null)} onToggleWatched={rp.toggleWatched} onRemove={rp.removeMovie} onPerson={setPerson} paused={!!person} />
         )}
       </AnimatePresence>
+      {person && rp.user && (
+        <PersonPage who={person} onClose={() => setPerson(null)} env={{
+          movies: all, ownedIds: rp.ownedIds, myServices: rp.settings.services, region: rp.settings.region, friends: social.friends, unavailable, rawOf: rp.rawOf,
+          onAdd: rp.addMovie, sendRaws: social.sendRaws, onToggleWatched: rp.toggleWatched, onRemove: rp.removeMovie, message: rp.message, setMessage: rp.setMessage,
+          onFindFriends: () => { setPerson(null); setOpenId(null); setPanel('find'); },
+        } satisfies TitleEnv} />
+      )}
       {selecting && screen === 'browse' && !picker && <ShareBar count={picked.size} hidden={selected.size - picked.size} onNext={() => setPicker(true)} onCancel={cancelShare} />}
       {picker && <FriendPicker friends={social.friends} picked={picked} unavailable={unavailable} onSend={send} onClose={closePicker} onFindFriends={() => { setPicker(false); setPanel('find'); }} />}
       {panel && <FriendsPanel social={social} unavailable={unavailable} initialTab={social.incoming.length ? 'requests' : panel} onClose={() => setPanel(null)} />}
       {connecting && rp.user && <ConnectExtension user={rp.user} onClose={closeConnect} />}
-      {rp.message && screen !== 'login' && (
-        <div role="status" className={`fixed left-1/2 z-[80] ${selecting ? 'bottom-[calc(88px+env(safe-area-inset-bottom))]' : 'bottom-[max(16px,env(safe-area-inset-bottom))]'} flex w-[min(30rem,calc(100vw-32px))] -translate-x-1/2 items-start gap-3 rounded-xl border border-[var(--rp-line-strong)] bg-[var(--rp-raised)] py-3 pl-4 pr-2 text-[13.5px] shadow-[0_16px_40px_-8px_var(--rp-shadow)]`}>
-          <p className="flex-1 pt-1 leading-snug">{rp.message}</p>
-          <button type="button" aria-label="Dismiss message" onClick={() => rp.setMessage('')} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--rp-muted)] hover:bg-white/[0.08]"><X size={16} aria-hidden /></button>
-        </div>
+      {searching && rp.user && (
+        <SearchOverlay
+          movies={all} ownedIds={rp.ownedIds} myServices={rp.settings.services} region={rp.settings.region}
+          friends={social.friends} unavailable={unavailable} rawOf={rp.rawOf} onAdd={rp.addMovie} sendRaws={social.sendRaws}
+          onToggleWatched={rp.toggleWatched} onRemove={rp.removeMovie} message={rp.message} setMessage={rp.setMessage}
+          onFindFriends={() => { setSearching(false); setPanel('find'); }} onClose={closeSearch}
+        />
+      )}
+      {rp.message && screen !== 'login' && !searching && !person && ( // while searching, the overlay shows the toast itself (the top layer hides this one)
+        <Toast message={rp.message} onDismiss={() => rp.setMessage('')} className={selecting ? 'bottom-[calc(88px+env(safe-area-inset-bottom))]' : 'bottom-[max(16px,env(safe-area-inset-bottom))]'} />
       )}
     </div>
   );

@@ -1,0 +1,8 @@
+{
+  "name": "reelpicks-tmdb-proxy",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that holds the TMDB key and answers only Firebase-signed-in ReelPicks users.",
+  "scripts": { "test": "node --test test/*.test.js", "dev": "wrangler dev --local --port 8787", "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4.0.0" }
+}

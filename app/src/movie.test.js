@@ -1,7 +1,7 @@
 // Run: npm --prefix app test (node strips the types of movie.ts)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sharedMovie } from './movie.ts';
+import { ownMovie, sharedMovie } from './movie.ts';
 
 const doc = (movie, over = {}) => ({ fromUid: 'bob', fromUsername: 'bob', watched: false, createdAt: { toDate: () => new Date('2026-01-02T03:04:05Z') }, movie, ...over });
 
@@ -88,4 +88,23 @@ test('sharedMovie: a well-formed pick keeps its fields', () => {
   assert.deepEqual([m.title, m.year, m.overview, m.tagline, m.rating, m.genres, m.director, m.seasons, m.runtimeMin, m.cast, m.trailerKey, m.poster, m.backdrop],
     ['Show', 2020, 'o', 't', 8.3, ['Drama'], 'D', 3, 50, [{ name: 'A', character: 'B' }], 'abc', full.posterUrl, full.backdropUrl]);
   assert.deepEqual(m.providers, [{ name: 'Max', kind: 'stream' }, { name: 'Apple', kind: 'rent' }]);
+});
+
+test('ownMovie: a malformed own doc is skipped or cleaned, never throws', () => {
+  const bad = { tmdbId: 5, mediaType: 'movie', title: 'T', providers: { IN: { stream: 'notalist' } }, cast: [5], sources: [], watched: true };
+  const m = ownMovie(bad, 'movie_5', 'IN');
+  assert.deepEqual(m.providers, []);
+  assert.deepEqual(m.cast, []);
+  assert.equal(m.watched, true);
+  assert.equal(ownMovie({ title: 'no id' }, 'x', 'IN'), null);
+  assert.equal(ownMovie(null, 'x', 'IN'), null);
+  const ok = ownMovie({ tmdbId: 1, mediaType: 'tv', title: 'A', sources: [{ creatorHandle: 'h', postUrl: 'https://www.instagram.com/reel/x/', at: '2026-01-01' }] }, 'tv_1', 'IN');
+  assert.equal(ok.recommendations[0].creator, 'h');
+});
+
+test('ownMovie: a manual add (no sources) gets addedAt from createdAt; a reel pick does not', () => {
+  const base = { tmdbId: 1, mediaType: 'movie', title: 'T', createdAt: { toDate: () => new Date('2026-05-01T00:00:00Z') } };
+  assert.equal(ownMovie({ ...base, sources: [] }, 'movie_1', 'IN').addedAt, '2026-05-01T00:00:00.000Z');
+  assert.equal(ownMovie({ ...base, sources: [{ creatorHandle: 'a', postUrl: 'https://x' }] }, 'movie_1', 'IN').addedAt, undefined);
+  assert.equal(sharedMovie(doc({ tmdbId: 1, mediaType: 'movie', title: 'T' }), 'shared_x', 'IN').addedAt, undefined);
 });

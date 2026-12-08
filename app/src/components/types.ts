@@ -28,6 +28,7 @@ export interface Movie {
   providers: Provider[]; // India
   recommendations: Recommendation[]; // length = how many influencers recommended it
   watched: boolean;
+  addedAt?: string; // ISO date a manual add (no recommendations) was saved
   shared?: { fromUid: string; fromUsername: string; at: string }; // set on a pick a friend sent; at = ISO date it was shared
 }
 

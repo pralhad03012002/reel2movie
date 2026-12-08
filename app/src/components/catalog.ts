@@ -1,4 +1,5 @@
 import { latestAt, recCount } from '../social-lib.js';
+import { hasCreator } from '../creators-lib.js';
 export { latestAt } from '../social-lib.js';
 import { ALL_GENRES, type GenreSummary, type Movie, type SortKey } from './types';
 
@@ -6,9 +7,9 @@ import { ALL_GENRES, type GenreSummary, type Movie, type SortKey } from './types
 export const REF_DATE = new Date();
 const DAY = 86_400_000;
 
-export interface Filters { minRating: 0 | 7 | 8; within: 0 | 7 | 30; onMyServices: boolean }
-export const NO_FILTERS: Filters = { minRating: 0, within: 0, onMyServices: false };
-export const activeFilterCount = (f: Filters) => (f.minRating ? 1 : 0) + (f.within ? 1 : 0) + (f.onMyServices ? 1 : 0);
+export interface Filters { minRating: 0 | 7 | 8; within: 0 | 7 | 30; onMyServices: boolean; creator: string } // creator: a recommendation handle like "@name"; '' = any
+export const NO_FILTERS: Filters = { minRating: 0, within: 0, onMyServices: false, creator: '' };
+export const activeFilterCount = (f: Filters) => (f.minRating ? 1 : 0) + (f.within ? 1 : 0) + (f.onMyServices ? 1 : 0) + (f.creator ? 1 : 0);
 
 
 export function sortMovies(list: Movie[], key: SortKey): Movie[] {
@@ -27,7 +28,7 @@ export function sortMovies(list: Movie[], key: SortKey): Movie[] {
 export function filterMovies(list: Movie[], f: Filters, myServices: readonly string[] = []): Movie[] {
   if (!activeFilterCount(f)) return list;
   const since = REF_DATE.getTime() - f.within * DAY;
-  return list.filter((m) => m.rating >= f.minRating && (!f.within || latestAt(m) >= since) && (!f.onMyServices || m.providers.some((p) => myServices.includes(p.name))));
+  return list.filter((m) => m.rating >= f.minRating && (!f.within || latestAt(m) >= since) && (!f.onMyServices || m.providers.some((p) => myServices.includes(p.name))) && hasCreator(m, f.creator));
 }
 
 /** Genre tiles: busiest first, three posters each. */

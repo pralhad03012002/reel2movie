@@ -2,14 +2,14 @@
 // Pure of chrome.* so node tests can drive it; background.ts wires the real storage and Firestore in.
 import { NotConnected, type createAuth } from './auth.ts';
 import type { RawMovie, Settings } from './firestore.ts';
-import { present, sharedMovie, toMovie } from '../../app/src/movie.ts';
+import { ownMovie, present, sharedMovie } from '../../app/src/movie.ts';
 import { mergeMovies, SHARED } from '../../app/src/social-lib.js';
 
 // shared: picks friends sent, ids already `shared_`-prefixed (absent in a cache written before sharing existed); sharedFailed: their read failed, so shared is empty
 export interface Cache { uid: string; raws: RawMovie[]; shared?: RawMovie[]; sharedFailed?: boolean; settings: Settings; at: number }
 /** The movie list the overlay shows: own picks plus shared ones, minus a shared pick the user already owns. */
 export const moviesOf = (c: Cache) => mergeMovies(
-  c.raws.map((r) => toMovie(r.data, r.id, c.settings.region)),
+  c.raws.map((r) => ownMovie(r.data, r.id, c.settings.region)).filter(present),
   (c.shared ?? []).map((r) => sharedMovie(r.data, r.id, c.settings.region)).filter(present),
 );
 export interface CacheStore { get(): Promise<Cache | undefined>; set(c: Cache): Promise<void> }

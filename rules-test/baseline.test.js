@@ -31,7 +31,7 @@ test('owner writes only region/services/localStt, validated', async () => {
   await assertFails(setDoc(doc(A(), 'users/alice'), { localStt: 'yes' }));
   await assertFails(setDoc(doc(as(t, 'bob'), 'users/alice'), { region: 'DE' }));
 });
-test('movies: owner reads, deletes, updates only watched; nobody creates', async () => {
+test('movies: owner reads, deletes, updates only watched; a bare doc cannot be created', async () => {
   await assertSucceeds(getDoc(doc(A(), 'users/alice/movies/m1')));
   await assertFails(getDoc(doc(as(t, 'bob'), 'users/alice/movies/m1')));
   await assertSucceeds(updateDoc(doc(A(), 'users/alice/movies/m1'), { watched: true }));

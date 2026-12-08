@@ -1,11 +1,14 @@
 import { useEffect, useId, useRef, type FC, type ReactNode } from 'react';
-import { Share2, Users, X } from 'lucide-react';
+import { Search, Share2, Users, X } from 'lucide-react';
 import './tokens.css';
 import './Share.css';
 
-/** Permanent header actions: Share (starts/cancels share mode) and Friends (badge = pending requests). Sits in the account slot. */
-export const HeaderActions: FC<{ selecting: boolean; pending: number; onShare: () => void; onFriends: () => void }> = ({ selecting, pending, onShare, onFriends }) => (
+/** Permanent header actions: Search (overlay), Share (starts/cancels share mode) and Friends (badge = pending requests). Sits in the account slot. */
+export const HeaderActions: FC<{ selecting: boolean; pending: number; onSearch: () => void; onShare: () => void; onFriends: () => void }> = ({ selecting, pending, onSearch, onShare, onFriends }) => (
   <div className="sh-actions">
+    <button type="button" className="sh-btn" data-search onClick={onSearch} aria-label="Search movies and shows" aria-keyshortcuts="/">
+      <Search size={16} aria-hidden /><span className="sh-lbl">Search</span>
+    </button>
     <button type="button" className="sh-btn" data-share aria-pressed={selecting} onClick={onShare} aria-label="Share recommendations">
       <Share2 size={16} aria-hidden /><span className="sh-lbl">Share</span>
     </button>
@@ -44,5 +47,16 @@ export const Sheet: FC<{ title: string; onClose: () => void; children: ReactNode
       <div className="sh-body">{children}</div>
       {footer && <footer className="sh-foot">{footer}</footer>}
     </dialog>
+  );
+};
+
+/** The message toast. Inside the search overlay it must live in the dialog (the top layer hides everything outside it), so it is shared. */
+export const Toast: FC<{ message: string; onDismiss: () => void; className: string; autoDismiss?: boolean }> = ({ message, onDismiss, className, autoDismiss }) => {
+  useEffect(() => { if (!autoDismiss) return; const t = setTimeout(onDismiss, 6000); return () => clearTimeout(t); }, [message]); // eslint-disable-line react-hooks/exhaustive-deps -- a new message restarts the timer
+  return (
+  <div role="status" className={`fixed left-1/2 z-[80] ${className} flex w-[min(30rem,calc(100vw-32px))] -translate-x-1/2 items-start gap-3 rounded-xl border border-[var(--rp-line-strong)] bg-[var(--rp-raised)] py-3 pl-4 pr-2 text-[13.5px] shadow-[0_16px_40px_-8px_var(--rp-shadow)]`}>
+    <p className="flex-1 pt-1 leading-snug">{message}</p>
+    <button type="button" aria-label="Dismiss message" onClick={onDismiss} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--rp-muted)] hover:bg-white/[0.08]"><X size={16} aria-hidden /></button>
+  </div>
   );
 };
